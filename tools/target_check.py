@@ -5,7 +5,8 @@ sources, the build folder and the stock image; nothing is sent anywhere.
     python tools/target_check.py --target a08 [--build fw/build_a08]
 
 tools/build_patch.py runs sources() before it compiles and objects() / image() after it has written the image, for
-every target but the default one; a failed check stops the build. Run by hand it prints what it looked at.
+every target but the default one, and scpi_guards() after it has written the image, for every target; a failed check
+stops the build. Run by hand it prints what it looked at.
 
 Why. The sources name the stock firmware as a05 has it (fw/fw_port.h) and the build translates: FWA(0x...) is the
 address in the target's image. A stock address that reached the compiler some other way - a plain literal, a
@@ -27,6 +28,12 @@ a live byte of something else). Three nets:
              patch's code that leaves the patch lands on the entry of a routine of the table (the patch calls stock
              code through pointers, so there is none), and every stock routine the header names begins where the
              stock image has an instruction that a `bl` or a literal of the stock code itself goes to.
+  scpi_guards()  (2026-12-12; every target) the three conditions under which no stock code can write into RAM2 (the
+             rule at RAM2 in tools/targets/a05.py, analysis/firmware_compare/ram2_risk.md): (a) the USB splitter's
+             '#' branch is cut, (b) :SERial is the no-op of ours as setter and query and the stock :SERial setter is
+             in no record of the SCPI table, (c) every handler of ours in that table is one of SCPI_OURS, the
+             reviewed ones (each returns 0 as a query and sends its reply itself), and the three stand-ins' code is
+             what was reviewed. That the larger handlers return 0 on every path is the review's, not this check's.
 """
 import argparse
 import glob
@@ -300,6 +307,105 @@ def image(build, tool, T):
     return ok
 
 
+# ---- the three conditions under which no stock code can write into RAM2 (analysis/firmware_compare/ram2_risk.md; the
+# rule at RAM2 in tools/targets/a05.py). The stock dispatcher strcpy's whatever a query handler returns into its 252-byte
+# reply buffer, which a string of 595 characters carries into RAM2; and the factory block that *IDN? prints can be
+# overwritten through the '#' download and through :SERial. So: (a) the USB splitter's '#' branch stays cut, (b) :SERial
+# stays the no-op of ours, (c) every handler of ours in the SCPI table is one of these, each reviewed: as a query it
+# returns 0 (NULL: the dispatcher copies nothing) and sends its reply itself (fw_scpi_reply, the USB sink). A new handler
+# goes into this list only after that review; until then the build stops. ----
+SCPI_OURS = ("scpi_decode", "scpi_snap", "scpi_memory", "scpi_noop", "scpi_no_set", "scpi_no_query")
+RETURNS = {"scpi_noop": bytes.fromhex("00207047"), "scpi_no_query": bytes.fromhex("00207047"),   # movs r0,#0; bx lr
+           "scpi_no_set": bytes.fromhex("02207047")}                                            # movs r0,#2; bx lr
+SOURCE_RETURN = {"scpi_no_set": "2"}              # what each returns in its source (`return 0;` for the others)
+
+
+def returns_in_source(fw, name):
+    """(the expressions of every `return` of function `name` in fw/*.c, whether its body ends with a return, the file),
+    comments and quoted text blanked; None if the definition is not found."""
+    quoted = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'")
+    for path in sorted(glob.glob(os.path.join(fw, "*.c"))):
+        text = quoted.sub(lambda m: " " * len(m.group(0)), strip_comments(open(path, encoding="utf-8").read()))
+        m = re.search(r"^[\w \t\*]*\b" + name + r"\s*\([^;{)]*\)\s*\{", text, re.M)
+        if not m:
+            continue
+        j, depth = m.end(), 1
+        while depth and j < len(text):
+            depth += {"{": 1, "}": -1}.get(text[j], 0)
+            j += 1
+        body = text[m.end():j - 1]
+        return ([r.strip() for r in re.findall(r"\breturn\b([^;]*);", body)],
+                bool(re.search(r"\breturn\b[^;]*;\s*$", body)), os.path.basename(path))
+    return None
+
+
+def scpi_guards(build, tool, T):
+    """The three RAM2 conditions on a build's patched image, for every target. Lines of what was checked; raises
+    CheckError with every failure."""
+    img = open(os.path.join(build, "mcu_app_patched.bin"), "rb").read()
+    orig = open(os.path.join(WS, *T.STOCK_APP.split("/")), "rb").read()
+    syms = {}
+    for line in run(tool("nm"), os.path.join(build, "patch.elf")).splitlines():
+        addr, kind, name = line.split()
+        if kind in "Tt":
+            syms[name] = int(addr, 16)
+    by_addr = {a | 1: n for n, a in syms.items()}
+    in_patch = lambda a: any(lo <= a < hi for _, _, lo, hi in T.REGIONS)
+    word = lambda a: struct.unpack_from("<I", img, a - T.BASE)[0]
+    text = lambda a: img[a - T.BASE:img.index(b"\0", a - T.BASE)] if T.BASE <= a < T.BASE + len(img) else b""
+    bad, ok = [], []
+    # (a)
+    at = T.HASH_SITE - T.BASE
+    if orig[at:at + 4] != T.HASH_OLD or img[at:at + 4] != T.HASH_NEW:
+        bad.append(f"(a) USB splitter at {T.HASH_SITE:#x}: {img[at:at + 4].hex()}, wanted {T.HASH_NEW.hex()} (the '#' download cut)")
+    else:
+        ok.append(f"(a) the USB splitter's '#' branch is cut: {T.HASH_SITE:#010x} {T.HASH_NEW.hex()} (stock {T.HASH_OLD.hex()})")
+    # the table's named records: (name, query, setter)
+    lo = T.SCPI_TABLE[0]
+    recs = []
+    for i in range(T.SCPI_MAX_NODES):
+        name, query, setter, _ = struct.unpack_from("<4I", img, lo + 16 * i - T.BASE)
+        if name:
+            recs.append((text(name).decode("latin-1"), query, setter))
+    # (b)
+    ser = [p for p in T.SCPI_PATCHES if p[7] == b"SERial"]
+    stock_set = ser[0][4] if ser else None
+    node = [(q, s) for n, q, s in recs if n == "SERial"]
+    noop = syms.get("scpi_noop", 0) | 1
+    if len(ser) != 1 or ser[0][5] != "scpi_noop" or word(ser[0][3]) != noop or node != [(noop, noop)] or \
+            img[noop - 1 - T.BASE:noop + 3 - T.BASE] != RETURNS["scpi_noop"] or \
+            any(stock_set in (q, s) for _, q, s in recs):
+        bad.append(f"(b) :SERial is not the no-op of ours: table {[(hex(q), hex(s)) for q, s in node]}, scpi_noop {noop:#x}, "
+                   f"stock setter {stock_set and hex(stock_set)} named {sum(stock_set in (q, s) for _, q, s in recs)} times")
+    else:
+        ok.append(f"(b) :SERial is scpi_noop {noop:#010x} (movs r0,#0; bx lr) as setter and query; the stock setter "
+                  f"{stock_set:#x} is in no record")
+    # (c)
+    ours = {}
+    for n, q, s in recs:
+        for kind, h in (("query", q), ("setter", s)):
+            if h and in_patch(h):
+                ours.setdefault(by_addr.get(h, f"{h:#x}"), set()).add(kind)
+    wrong = sorted(n for n in ours if n not in SCPI_OURS)
+    bodies = [n for n, want in RETURNS.items() if n in syms and img[syms[n] - T.BASE:syms[n] + 4 - T.BASE] != want]
+    src = {n: returns_in_source(os.path.join(WS, "fw"), n) for n in SCPI_OURS}
+    loose = sorted(n for n, r in src.items() if not r or not r[0] or not r[1] or
+                   any(x != SOURCE_RETURN.get(n, "0") for x in r[0]))
+    if wrong or bodies or loose or not ours:
+        bad.append(f"(c) handlers of ours in the SCPI table that are not reviewed ones (tools/target_check.py SCPI_OURS): "
+                   f"{wrong}; stand-ins whose code is not as reviewed: {bodies}; reviewed handlers whose source returns "
+                   f"something else than {{0, or 2 for scpi_no_set}} or can end without a return: "
+                   + ", ".join(f"{n} {src[n] and src[n][0]}" for n in loose))
+    else:
+        ok.append(f"(c) every handler of ours in the SCPI table is a reviewed one: "
+                  + ", ".join(f"{n} ({'/'.join(sorted(k))})" for n, k in sorted(ours.items()))
+                  + f"; in fw/ every return of each is `return 0;` (scpi_no_set: 2), "
+                  f"{sum(len(r[0]) for r in src.values())} in all, and none ends without one")
+    if bad:
+        raise CheckError("\n".join(bad))
+    return ok
+
+
 def main():
     import build_patch
     import targets
@@ -324,6 +430,12 @@ def main():
             print("image:  ", line)
     except CheckError as e:
         print(f"image: FAILED\n{e}")
+        sys.exit(1)
+    try:
+        for line in scpi_guards(build, build_patch.tool, T):
+            print("RAM2:   ", line)
+    except CheckError as e:
+        print(f"RAM2: FAILED\n{e}")
         sys.exit(1)
     sys.exit(1 if bad or bad2 else 0)
 

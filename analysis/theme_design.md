@@ -38,6 +38,8 @@ the drive, so own themes survive updates (not the first install over OWON's firm
   **Exception to RAM2's own rule** (link.ld: nothing the display hooks read before a USB command, nothing read back
   from a file at the next start). Worst case of the stock serial overrun the rule guards against: wrong colours or
   names until the next start. Nothing is written from RAM2 to a file except by an explicit save from the app.
+  (2026-12-12: that rule rested on an overrun nobody had seen and that cannot happen - analysis/firmware_compare/
+  ram2_risk.md; it was rewritten in tools/targets/a05.py, and the slots are no exception any more.)
 - The Theme row (System list, Decode list) runs: Stock, the 7 presets, then the own slots that hold a theme, by
   their names. An own theme whose file has gone shows Stock colours and the row says so.
 - The theme byte: bits 0..2 the theme or slot, bits 3..4 the grid level (as now), **bit 5 = an own slot**, bits

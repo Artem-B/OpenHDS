@@ -13324,10 +13324,13 @@ static void section37(void)
             CHECK(!theme_json(&t, json, len), "themes/%s.json: written into a buffer one byte short", files[f]);
         }
 
-        /* 37.b what is not a theme: out untouched */
+        /* 37.b what is not a theme: out untouched. A colour key is "3".."9" or "10".."15" exactly: an entry given only
+         * under another key is missing (before 2026-12-12 "1x" and "1/" were entry 9, "a".."f" 10..15, "03" 3) */
         {
-            static const char *const from[] = {"hds2202s-theme", "\"9\": \"#FF4D4D\",", "#2FBF4F", "#2FBF4F", "\"version\": 1", "\"colours\": {"};
-            static const char *const to[] = {"other-theme", "", "#2FBF4", "#GGBF4F", "\"version\": 2", "\"colourz\": {"};
+            static const char *const from[] = {"hds2202s-theme", "\"9\": \"#FF4D4D\",", "#2FBF4F", "#2FBF4F", "\"version\": 1", "\"colours\": {",
+                                               "\"9\":", "\"9\":", "\"10\":", "\"15\":", "\"3\":", "\"15\":"};
+            static const char *const to[] = {"other-theme", "", "#2FBF4", "#GGBF4F", "\"version\": 2", "\"colourz\": {",
+                                             "\"1x\":", "\"1/\":", "\"a\":", "\"f\":", "\"03\":", "\"0f\":"};
             unsigned n = theme_file_text("matrix", text, sizeof text);
             for (unsigned k = 0; k < sizeof from / sizeof from[0]; k++) {
                 struct theme_own t;
@@ -13352,6 +13355,17 @@ static void section37(void)
                 unsigned m = at ? (unsigned)snprintf(more, sizeof more, "%.*s\"15\": \"#9AFF9A\",\n    \"16\": \"#FFFFFF\"%s", (int)(at - text), text, at + 15) : 0;
                 CHECK(m && theme_parse(text, n, &a) && theme_parse(more, m, &b) && !memcmp(a.c, b.c, sizeof a.c), "37.b: an extra colour key \"16\" made it no theme");
             }
+            {                                            /* a malformed colour key after all thirteen: left alone, no entry changes */
+                static const char *const odd[] = {"1x", "1/", "a", "f", "03", "0f", "9 ", "+9"};
+                static char more[1100];
+                const char *at = strstr(text, "\"15\": \"#9AFF9A\"");
+                for (unsigned k = 0; k < sizeof odd / sizeof odd[0]; k++) {
+                    struct theme_own a, b;
+                    unsigned m = at ? (unsigned)snprintf(more, sizeof more, "%.*s\"15\": \"#9AFF9A\",\n    \"%s\": \"#FF0000\"%s", (int)(at - text), text, odd[k], at + 15) : 0;
+                    CHECK(m && theme_parse(text, n, &a) && theme_parse(more, m, &b) && !memcmp(a.c, b.c, sizeof a.c),
+                          "37.b: a colour key \"%s\" changed an entry (9: %04X -> %04X)", odd[k], a.c[6], b.c[6]);
+                }
+            }
         }
 
         /* 37.c a file from a PC editor: a UTF-8 BOM and CRLF line ends */
@@ -13368,13 +13382,18 @@ static void section37(void)
             CHECK(theme_parse(text, n, &a) && theme_parse(crlf, m, &b) && !memcmp(&a, &b, sizeof a), "37.c: BOM and CRLF");
         }
 
-        /* 37.d names: cut at 15; quotes, backslashes and letters outside ASCII */
+        /* 37.d names: cut at 15; quotes, backslashes and letters outside ASCII. A \u escape is one character: '?', or the
+         * character itself when it is printable ASCII; the other escapes of JSON's control characters are '?' too
+         * (before 2026-12-12 "\x" was x: "Caf\u00e9" was "Cafu00e9") */
         {
             static const struct { const char *json, *stored; } nm[] = {
                 {"0123456789abcdefghijklmnopqrstuvwxyz0123", "0123456789abcde"},
                 {"a\\\"b\\\\c", "a\"b\\c"},
                 {"\xC3\x86" "ble", "??ble"},
                 {"", ""},
+                {"Caf\\u00e9", "Caf?"},
+                {"\\u0041\\/\\b\\f\\n\\r\\tB", "A/?????B"},
+                {"\\u00E9\\u0022x\\u12", "?\"x?"},
             };
             unsigned n = theme_file_text("lava", text, sizeof text);
             for (unsigned k = 0; k < sizeof nm / sizeof nm[0]; k++) {

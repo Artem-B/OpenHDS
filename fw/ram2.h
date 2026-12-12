@@ -9,7 +9,7 @@
  * needs no set-up and no magic word, and keeps nothing over a restart (the first region, where the
  * state block S of decode_ui.c lives, is the opposite: not zeroed, kept over a warm restart).
  * An initialiser other than 0 does not compile ("only zero initializers are allowed in section").
- * What may live there, and why: link.ld. tools/build_patch.py prints every function that uses it. */
+ * What may live there, and why: tools/targets/a05.py at RAM2. tools/build_patch.py prints every function that uses it. */
 #ifndef RAM2_H
 #define RAM2_H
 

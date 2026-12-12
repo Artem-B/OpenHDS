@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CC = os.environ.get("CC", "gcc")
 EXE = ".exe" if os.name == "nt" else ""
 BASE = [CC, "-O2", "-Wall", "-Wno-unused-function", "-I.."] + shlex.split(os.environ.get("CFLAGS_EXTRA", ""))
-TESTS = [  # name, further sources, arguments, the line that means it passed
+TESTS = [  # name, further sources, arguments, the last line that means it passed (or a tuple: lines it needs, the last one last)
     ("test_ui", ["../decoder.c", "../packets.c", "../proto.c", "-lm"], [], "all passed"),
     ("test_menu", [], [], "all passed"),
     ("test_analyze", ["../decoder.c", "../packets.c", "../proto.c", "-lm"], [], "all passed"),
@@ -30,6 +30,9 @@ TESTS = [  # name, further sources, arguments, the line that means it passed
     ("test_keepset", [], [], "all passed"),
     ("test_proto", ["../proto.c", "../decoder.c", "../packets.c"], ["can", "data/synth_can.bin", "1000000", "8"],   # the harness the app's tests build
      "CRC OK ACK : 18 DA F1 10 03 02 10 03"),
+    # CRCs that end in five equal bits (gen_proto.py can_crc_stuff): the stuff bit behind them is no CRC delimiter
+    ("test_proto", ["../proto.c", "../decoder.c", "../packets.c"], ["can", "data/synth_can_crcstuff.bin", "1000000", "8"],
+     ("serial: CAN 015 [2] CRC OK ACK : 00 15 02 11 22", "serial: CAN 02A [2] CRC OK ACK : 00 2A 02 11 22")),
 ]
 
 
@@ -47,7 +50,8 @@ def main():
         r = subprocess.run([exe] + args, cwd=HERE, capture_output=True, text=True, errors="replace")
         lines = (r.stdout + r.stderr).strip().splitlines()
         last = lines[-1] if lines else "(no output)"
-        ok = want in last
+        wants = want if isinstance(want, tuple) else (want,)
+        ok = wants[-1] in last and all(any(w in line for line in lines) for w in wants)
         bad += not ok
         print(f"{'ok      ' if ok else 'FAILED  '}{name}: {last}" + ("  (the known baseline)" if ok and "FAILURES" in want else ""))
     print("all host tests as expected" if not bad else f"{bad} NOT as expected")

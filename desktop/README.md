@@ -189,7 +189,7 @@ The first page (called Bench before December 2026).
     after a frame's end, otherwise an error frame (an error, red), and the packet says where
     (inside a frame it broke off, right after a frame nobody acknowledged, in a frame's end). When a
     frame's CRC ends in five equal bits, a stuff bit comes before the CRC delimiter; the app leaves it
-    out (the scope's own decoder still takes it for the delimiter and lists such a frame as "no ACK").
+    out.
   - *WS2812*: a high pulse of 0.55 to 0.65 µs is neither a clear 0 (0.4 µs) nor a clear 1
     (0.8 µs): its byte gets a "?" and the row says "1 byte unsure". A frame the recording starts
     or ends in (less than the 50 µs reset in front of it or behind it) is shown as cut off: when
@@ -549,7 +549,8 @@ nothing, and theme files still open and save.
 - **Open theme file / Save as**: the theme editor's JSON (`tools/theme_editor.html`, `themes/*.json`),
   which is also the scope's own file format: a file saved here reads right as `THEMEn.TXT` on the
   scope's drive. It holds the name as the editor keeps it (15 printable ASCII characters, all the
-  scope shows), is UTF-8 without `\u` escapes (the scope does not read them), and stays within the
+  scope shows), is UTF-8 without `\u` escapes (scope builds before 2026-12-12 read `\u00e9` as the
+  letters `u00e9`; later ones as one `?`, or the character when it is printable ASCII), and stays within the
   511 bytes the scope reads of a theme file: an author too long for that is cut, and Save as says
   so. A name with characters the link does not carry (only letters, digits, `. + -` and single
   blanks go) is fine in a file; Save to scope says what to change.

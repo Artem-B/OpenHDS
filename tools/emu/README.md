@@ -138,7 +138,10 @@ The booted state is kept in `tools/emu/.cache/boot_<image>_<flash inputs>_<boot 
 (11 KB) and loaded next time: per image hash, per content of the flash outside the image, per boot
 time, and per version of `firmware.py` / `hardware.py` / `machine.py`. Change the model and the old
 files are ignored and removed. `--no-cache` / `cache=False` boots from reset and writes nothing. A
-cached state is the booted state bit for bit (`test_boot.CacheAndFlush`).
+cached state is the booted state bit for bit (`test_boot.CacheAndFlush`). Only the boot that
+`Machine(...)` itself runs uses the cache: a machine made with `boot=False` and booted later (a drive
+with files, a key held, RAM noise given first) boots from reset and neither reads nor writes it, so
+nothing one script gives its machine can reach another run through a cached state (2026-12-12).
 
 Measured here: boot from the reset vector 4.5 s, from the cache 0.06 s; a whole run of
 `emu_screen.py` with five steps 5.4 s without and 0.9 s with the cache.

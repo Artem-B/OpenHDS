@@ -135,8 +135,15 @@ static int js_ws(struct jscan *j)                 /* past blanks and line ends: 
     return -1;
 }
 
-/* The string that starts at j->p (a '"'): up to max - 1 of its characters into out; "\x" is x; outside
- * 0x20..0x7E is '?'. 1 = it ended with its '"'. */
+static int hex(int c)                             /* 0..15, or -1 */
+{
+    return c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (c | 0x20) - 'a' + 10 : -1;
+}
+
+/* The string that starts at j->p (a '"'): up to max - 1 of its characters into out; outside 0x20..0x7E is '?'.
+ * Escapes: \uXXXX is one character, its hex digits read (so '?' unless it is printable ASCII); \b \f \n \r \t (an
+ * escaped small letter) are '?'; \" \\ \/ (any other escaped character) are that character. Before 2026-12-12 "\x"
+ * was always x: "Caf\u00e9" read "Cafu00e9". 1 = it ended with its '"'. */
 static int js_str(struct jscan *j, char *out, unsigned max)
 {
     unsigned n = 0;
@@ -151,6 +158,14 @@ static int js_str(struct jscan *j, char *out, unsigned max)
             if (j->p >= j->end)
                 break;
             c = (uint8_t)*j->p++;
+            if (c == 'u') {
+                int d;
+                c = 0;
+                for (unsigned k = 0; k < 4 && j->p < j->end && (d = hex(*j->p)) >= 0; k++, j->p++)
+                    c = c << 4 | (unsigned)d;
+            } else if (c >= 'a') {
+                c = '?';
+            }
         }
         if (c < 0x20 || c > 0x7E)
             c = '?';
@@ -166,11 +181,6 @@ static int same(const char *a, const char *b)
     while (*a && *a == *b)
         a++, b++;
     return *a == *b;
-}
-
-static int hex(int c)                             /* 0..15, or -1 */
-{
-    return c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (c | 0x20) - 'a' + 10 : -1;
 }
 
 static int rgb565(const char *v)                  /* "#RRGGBB" -> RGB565, or -1 */
@@ -241,11 +251,12 @@ int theme_parse(const char *text, unsigned len, struct theme_own *out)
             for (; i < sizeof t.name; i++)        /* (the rest zero: a slot is the same whatever was there before) */
                 t.name[i] = 0;
         } else if (depth == 2 && colours) {     /* a key that is no entry 3..15 is left alone (a later page may add one); */
-            unsigned n = (unsigned)hex(key[0]);   /* a value that is no #RRGGBB leaves its entry missing: then no theme */
-            int v = rgb565(val);
-            if (key[0] && key[1])
-                n = n * 10 + (unsigned)hex(key[1]);
-            if (n < 3 || n > 15 || (key[0] && key[1] && key[2]) || v < 0)
+            unsigned n = 0;                       /* a value that is no #RRGGBB leaves its entry missing: then no theme. */
+            const char *k = key;                  /* An entry's key is "3".."9" or "10".."15", nothing else (before */
+            int v = rgb565(val);                  /* 2026-12-12 "1x" and "1/" were entry 9, "a".."f" 10..15, "03" 3) */
+            while (*k >= '0' && *k <= '9' && n < 16)
+                n = n * 10 + (unsigned)(*k++ - '0');
+            if (*k || key[0] == '0' || n < 3 || n > 15 || v < 0)
                 continue;
             t.c[n - 3] = (uint16_t)v;
             got |= 1u << (n - 3);

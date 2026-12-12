@@ -62,6 +62,10 @@ Where the static proof is incomplete:
   `0x20000B18`, error FIFO `0x20000C1A`, USART line buffer `0x20000C32` (its index is limited to 35 in the
   code, read by hand). An overrun of one of those would have damaged the tree in the stock firmware too.
   Nothing unresolved has a pointer value inside the block.
+  (2026-12-12: the gap is closed for those buffers: analysis/firmware_compare/ram2_risk.md reads and
+  emulates every stock writer of the parser block below the tree. Each is bounded inside it; the highest
+  byte any can write is the end of the 35-byte USART line, 0x20000C54, 279 bytes below the block. The one
+  stock path that could have crossed - a crafted `#` download, then `*IDN?` - is closed by the patch.)
 - Pointers that only exist at run time (read from RAM, stack frames, DMA) cannot be seen this way. The
   dynamic tests below cover them as far as the emulated paths go.
 
@@ -232,7 +236,9 @@ strings of accepted characters, 600 random byte strings.
   not executed here. For 4 more query handlers the first use of r1 is not decided (a switch table comes
   first); for the other 64 (67) r1 is overwritten or never read.
 - A stock bug that writes past a neighbouring buffer would now hit whatever uses the freed RAM instead of
-  the tree.
+  the tree. (2026-12-12: none can, as long as the patch keeps the `#` download cut, `:SERial` disabled and
+  its query handlers from handing the dispatcher a string: analysis/firmware_compare/ram2_risk.md, and the rule at RAM2 in
+  tools/targets/a05.py, which tools/target_check.py and tools/check_package.py check at every build.)
 - The emulator is not the chip. The changed instruction is a `nop`, and the reworked dispatcher code is
   byte for byte the stock code, so this risk is small.
 

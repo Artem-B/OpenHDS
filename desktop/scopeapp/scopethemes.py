@@ -263,7 +263,8 @@ def parse_file_text(text):
 def file_text(theme):
     """A theme as the editor and the scope write it: fixed order of entries, two blanks of indent. It is a file the
     scope reads right when it is copied onto its drive: the name as the page keeps one (clean_name: printable ASCII,
-    the 15 characters the scope shows), UTF-8 and no \\u escapes (fw/theme.c reads `\\u00e9` as "u00e9"), and never
+    the 15 characters the scope shows), UTF-8 and no \\u escapes (fw/theme.c before 2026-12-12 read `\\u00e9` as
+    "u00e9", later as "?"), and never
     more than SCOPE_FILE_MAX bytes (the scope cuts the rest off, and the theme fails): an author too long for that is
     cut (the scope does not show it). With an empty author every theme fits (about 400 bytes)."""
     name, author = clean_name(theme.name).strip() or "Untitled theme", theme.author.strip()

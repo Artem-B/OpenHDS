@@ -15,7 +15,12 @@ back from the image itself, without the build script's bookkeeping:
     rest of that path is the stock code, the two literals point at the table, and the table is a
     tree (every name a string of the image, every handler a Thumb address inside it, every link
     inside the table, no pointer into RAM, the four nodes of ours in place); the dispatcher, the
-    child lookup and the command loop, which alone read it, are the stock code.
+    child lookup and the command loop, which alone read it, are the stock code;
+  - the three conditions under which no stock code can write into RAM2, the RAM the tree was built
+    in (2026-12-12; the rule at RAM2 in tools/targets/a05.py): (a) the USB splitter's '#' branch is
+    cut, (b) :SERial is a handler of ours that only returns 0 and the stock :SERial setter is in no
+    record, (c) every query handler of ours in the table is one of the four nodes' handlers or the
+    stand-in that only returns 0 (ram2_conditions).
 Package: file CRC, version, model, an empty FPGA slot (the bootloader then leaves the FPGA
 configuration flash alone), and an application slot that is exactly the image.
 The patch's own code, read in the package's application slot (own_code: in each code region, from
@@ -103,6 +108,13 @@ OUR_NODES = {"DECode", "SNAP", "MEMory", "SERial"}                    # setter =
 # start-up path around the wrapper's call), and the three routines that reach the tree
 SCPI_STOCK = [(0x0803D498, 0x0803D4DE, "main up to its loop"), (0x08019F80, 0x08019FFC, "dispatcher FUN_08019F80"),
               (0x08012F1C, 0x08012F7C, "child lookup FUN_08012F1C"), (0x0801C4AC, 0x0801C51A, "command loop FUN_0801C4AC")]
+# ---- the three conditions under which no stock code can write into RAM2, where the tree was (the rule at RAM2 in
+# tools/targets/a05.py; analysis/firmware_compare/ram2_risk.md). The stock dispatcher strcpy's a query's result into its
+# 252-byte reply buffer (595 characters reach RAM2), and *IDN? prints the factory block, which the '#' download and
+# :SERial can overwrite. tools/target_check.py scpi_guards checks the same at every build, for every target, by symbol ----
+HASH_SITE = (0x0801D696, bytes.fromhex("232817d1"), bytes.fromhex("232817e0"))   # USB splitter: `cmp r0,#'#'; bne` -> `b`
+STOCK_SERIAL_SET = 0x0801C6A9                     # the stock :SERial setter: a strcpy of up to 34 characters into the factory block
+RETURN_0 = bytes.fromhex("00207047")              # movs r0,#0; bx lr: a query that hands the dispatcher nothing
 # ---- keep the settings across an install (step 7): the one call in the start-up routine FUN_0803F250 ----
 KEEP_SITE = 0x0803F294                                                # was: ldr r0,=0x200019E8; ldr r0,[r0,#4]
 KEEP_ROUTINE = (0x0803F250, 0x0803F3E4)                               # the routine with its literals: stock but for those 4 bytes
@@ -242,6 +254,36 @@ def scpi_tree(image, stock):
     named = [a for a in range(BASE, BASE + STOCK_LEN - 3, 4) if SCPI_RAM[0] <= word(a) < SCPI_RAM[1] and
              not any(x <= a < y for x, y in CODE_REGIONS) and a in (0x0801DBB0, 0x08028560, 0x0802856C)]
     check("SCPI tree: the dead builder and add_node still name the RAM (so the table can be rebuilt and checked)", len(named) == 3)
+
+
+def ram2_conditions(image, stock):
+    """{condition: problem or ''} for the three conditions that keep stock code out of RAM2: (a) the '#' download is
+    cut, (b) :SERial is a handler of ours that does nothing (movs r0,#0; bx lr) and the stock :SERial setter is in no
+    record of the SCPI table, (c) every query handler of ours in the table is the handler of one of the four nodes of
+    ours (each reviewed: returns 0, sends its reply itself) or does nothing but return 0 (the stand-in)."""
+    def word(a):
+        return struct.unpack_from("<I", image, a - BASE)[0]
+
+    code = lambda a: image[(a & ~1) - BASE:(a & ~1) - BASE + 4] if BASE <= a < BASE + len(image) - 4 else b""
+    ours = lambda a: any(x <= a < y for x, y in CODE_REGIONS)
+    at, old, new = HASH_SITE
+    out = {"a": "" if image[at - BASE:at - BASE + 4] == new and stock[at - BASE:at - BASE + 4] == old else
+           f"{at:08X}: {image[at - BASE:at - BASE + 4].hex()}, wanted {new.hex()}"}
+    lo = SCPI_TABLE[0]
+    recs = []
+    for i in range(SCPI_MAX):
+        name, query, setter = (word(lo + 16 * i + k) for k in (0, 4, 8))
+        if name:
+            recs.append((text(image, name)[:-1].decode("latin-1"), query, setter))
+    ser = [(q, s) for n, q, s in recs if n == "SERial"]
+    stock_named = sum(STOCK_SERIAL_SET in (q, s) for _, q, s in recs)
+    out["b"] = "" if len(ser) == 1 and ser[0][0] == ser[0][1] and ours(ser[0][0]) and code(ser[0][0]) == RETURN_0 and \
+        not stock_named else f"SERial records {[(hex(q), hex(s)) for q, s in ser]}, the stock setter named {stock_named} times"
+    nodes = {q for n, q, s in recs if n in OUR_NODES and q == s and ours(q)}
+    odd = sorted({q for _, q, _ in recs if q and ours(q) and q not in nodes and code(q) != RETURN_0})
+    out["c"] = "" if len(nodes) == len(OUR_NODES) and not odd else \
+        f"query handlers of ours that are neither a node of ours nor `return 0`: {[hex(q) for q in odd]}; nodes {len(nodes)}"
+    return out
 
 
 def branch_target(image, addr, kinds=(0xD000, 0x9000)):
@@ -395,6 +437,13 @@ def main():
     if len(image) == APP_LEN and len(stock) == STOCK_LEN:
         strings(image, stock, data)
         scpi_tree(image, stock)
+        cond = ram2_conditions(image, stock)
+        check("RAM2 (a): a '#' in a USB packet starts no download (the splitter's `bne` at 0801D696 is `b`)", not cond["a"], cond["a"])
+        check("RAM2 (b): :SERial is a handler of ours that returns 0 and does nothing; the stock :SERial setter is in no "
+              "record", not cond["b"], cond["b"])
+        check("RAM2 (c): every query handler of ours in the SCPI table is a node of ours (:DECode, :SNAP, :MEMory, "
+              ":SERial: reviewed, they return 0 and send their replies themselves) or the stand-in that returns 0",
+              not cond["c"], cond["c"])
         keep_settings(image, stock)
 
     plain = upp_tool.decode(open(upp, "rb").read())

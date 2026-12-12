@@ -82,7 +82,9 @@ static void can_end(proto_t *p, dec_t *d, uint8_t status)
 
 static void can_bit(proto_t *p, dec_t *d, uint8_t bit)
 {
-    if (p->can.field < CF_CRCDEL) {                /* bit stuffing from SOF through the CRC */
+    /* bit stuffing from SOF through the CRC, the stuff bit behind a CRC that ends in five equal bits included: it comes
+     * before the CRC delimiter (taken for the delimiter, it put the ACK one bit late: "no ACK" on good frames, 2026-12-12) */
+    if (p->can.field < CF_CRCDEL || (p->can.run == 5 && p->can.field == CF_CRCDEL)) {
         if (p->can.run == 5) {
             if (bit == p->can.last) {              /* six equal bits: stuff error */
                 can_end(p, d, 4);

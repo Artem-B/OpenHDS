@@ -58,7 +58,9 @@ Patches (addresses in analysis/NOTES.md):
       checksum as the stock reset would), so that the stock normal start follows and the settings
       and the drive survive the install. Everything else is the stock reset, untouched.
   7. --trace only (debug build for FPGA mapping): FPGA write helpers -> `b.w trace_*`
-     (fw/trace.c, same bus writes + shadow table in the file buffer: no file saves while tracing)
+     (fw/trace.c, same bus writes + shadow table in the file buffer: no file saves while tracing). The sources are
+     compiled with FW_TRACE defined: where the state block S fills RAM (a05), the reply pointer of decode_ui.c goes to
+     RAM2 to make room for the tracer's word trace_magic (the normal build is not changed by it)
   8. last (step 5b): the SCPI command tree as a prebuilt table in flash (experiments/ram/scpi_table,
      ram_scpi.apply): the table in place of entries 2..106 of the 14-px table of 2-byte UTF-8 glyphs
      (analysis/memory_reclaim.md 6.2), the two literals through which the dispatcher and the child
@@ -549,7 +551,8 @@ def main():
     for src in sources:
         objs.append(os.path.join(BUILD, os.path.basename(src)[:-2] + ".o"))
         flags = CFLAGS + FPU_FLAGS if src.endswith(("analyze.c", "wave_csv.c", "sensor.c")) else CFLAGS
-        run(tool("gcc"), *flags, f"-DBUILD_ID={build_id}", "-I", BUILD, "-c", src, "-o", objs[-1])
+        run(tool("gcc"), *flags, f"-DBUILD_ID={build_id}", *(["-DFW_TRACE=1"] if trace else []), "-I", BUILD, "-c", src,
+            "-o", objs[-1])
     place(objs)
     users = ram2_users(objs)
     run(tool("gcc"), *CFLAGS, "-T", os.path.join(FW, "link.ld"), "-L", BUILD, "-Wl,--no-warn-rwx-segments",
@@ -763,6 +766,12 @@ def main():
 
     out_app = os.path.join(BUILD, "mcu_app_patched.bin")
     open(out_app, "wb").write(img)
+    # every target: the conditions under which no stock code can write into RAM2 (the rule at RAM2 in tools/targets/a05.py)
+    try:
+        guards = target_check.scpi_guards(BUILD, tool, TARGET)
+    except target_check.CheckError as e:
+        sys.exit(f"RAM2: a condition that keeps stock code out of it does not hold (tools/target_check.py scpi_guards):\n{e}")
+    print("RAM2: " + "\n      ".join(guards))
     if TARGET.NAME != targets.DEFAULT:            # another image than the one the sources were written on: nothing of a05's may be left
         seen, unexplained = target_check.objects(BUILD, tool, TARGET)
         if unexplained:

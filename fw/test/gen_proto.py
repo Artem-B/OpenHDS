@@ -96,6 +96,14 @@ def can(spb=8):
     print("can: std 0x123 [3] 11 22 33 CRC OK ACK; ext 0x18DAF110 [3] 02 10 03 CRC OK ACK")
 
 
+def can_crc_stuff(spb=8):
+    """Two frames whose CRCs end in five equal bits (0x015: 00000, 0x02A: 11111): the stuff bit behind each comes
+    before the CRC delimiter (can_frame stuffs through the CRC's last bit), and both frames are acknowledged."""
+    bits = [1] * 20 + can_frame(0x015, [0x11, 0x22]) + [1] * 10 + can_frame(0x02A, [0x11, 0x22]) + [1] * 10
+    save("can_crcstuff", [HI if b else LO for b in bits for _ in range(spb)])
+    print("can_crcstuff: std 0x015 [2] 11 22 CRC OK ACK; std 0x02A [2] 11 22 CRC OK ACK")
+
+
 def ws2812(rate=50_000_000):
     t = lambda us: int(us * rate / 1e6)
     s = [LO] * t(60)
@@ -122,4 +130,4 @@ def nec(rate=100_000):
 
 
 if __name__ == "__main__":
-    i2c(); spi(); can(); ws2812(); nec()
+    i2c(); spi(); can(); can_crc_stuff(); ws2812(); nec()

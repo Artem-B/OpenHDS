@@ -218,8 +218,10 @@ class Machine:
             uc.hook_add(UC_HOOK_BLOCK, self._on_block)
         self._symbols = None
         self.reset()
+        self._fresh = True              # as constructed: only this machine's first boot() may use the cache
         if boot:
             self.boot(boot_ms, cache)
+        self._fresh = False
 
     # ---- small things -----------------------------------------------------------------------------
     def note(self, text):
@@ -541,8 +543,16 @@ class Machine:
     def boot(self, boot_ms=BOOT_MS, cache=True):
         """Reset vector -> main's init -> the main loop until firmware time is `boot_ms`. With cache, the
         state reached is kept in tools/emu/.cache (per image, boot time and emulator version) and
-        loaded next time instead."""
+        loaded next time instead.
+
+        Only the boot of a machine as the constructor made it (erased drive, RAM as mapped, no key held,
+        nothing run) uses the cache. A machine made with boot=False and booted later may have been given
+        a drive with files, held keys or RAM noise first, which the cache's name does not cover: it boots
+        from reset and neither reads nor writes the cache (2026-12-12: so that nothing one script gave
+        its machine can reach another run's machines through a cached state)."""
         t0 = time.time()
+        fresh, self._fresh = self._fresh, False
+        cache = cache and fresh
         path = self.cache_path(boot_ms)
         if cache and os.path.exists(path):
             try:

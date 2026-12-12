@@ -96,7 +96,7 @@ USART1 0x08021D08; the fault handlers are `b .`.
 | 0x20000834-0x200009EB | 440 | SCPI command queue, 10 records of 0x2C | SCPI (USB, USART0) | S, I |
 | 0x200009EC-0x20000B17 | 300 | SCPI lexer text 0x200009EC (245), argument 0x20000AE1 (34), flags | SCPI | S |
 | 0x20000B18-0x20000C31 | 282 | SCPI reply / block header buffer (252) and state | SCPI | S |
-| 0x20000C32-0x20000D6B | 314 | USART0 receive line, filled by the USART0 interrupt 0x08021C84 | serial console | S |
+| 0x20000C32-0x20000D6B | 314 | USART0 receive line, filled by the USART0 interrupt 0x08021C84 (2026-12-12: the line uses 35 bytes, 0x20000C32-0x20000C54; see the note below the table) | serial console | S |
 | 0x20000D6C-0x2000154B | 2,016 | **SCPI tree nodes**, 126 x 16 B {name, query, setter, child list} | built once, then read | C |
 | 0x2000154C-0x2000193B | 1,008 | **SCPI child lists**, 126 x 8 B {node index, next} | built once, then read | C |
 | 0x2000193C-0x20001A17 | 220 | multimeter state; 0x20001988 (96 B) is the USART1 (DMM board) receive buffer, filled by the USART1 interrupt | DMM | S, I |
@@ -120,6 +120,8 @@ USART1 0x08021D08; the fault handlers are `b .`.
 | 0x2000F908-0x2000F9E7 | 224 | multimeter / generator texts and flags (FW_GEN_TABLE_OK 0x2000F9CC), text renderer word 0x2000F9E4 | DMM, generator | S |
 | 0x2000F9E8-0x2000FDE7 | 1,024 | stack | | S |
 | 0x2000FDE8-0x2000FFFF | 536 | not referenced by the stock image (the only words 0x2000FDE8 are the two SP words) -> patch | | S |
+
+Correction 2026-12-12 (analysis/firmware_compare/ram2_risk.md 1, 2): the size 314 above is the distance to the next referenced address (section 1's rule), not the size of the USART0 line. The interrupt bounds its index with `if (idx >= 35) idx = 0` before each store, so the line is 35 bytes, 0x20000C32-0x20000C54, the highest byte any stock code writes below the tree, 279 bytes below it. 0x20000D68 is a separate countdown byte (nothing sets it) and 0x20000C55-0x20000D67 and 0x20000D69-0x20000D6B are never written after the start-up's zero fill. The row stays as it was written; the rule "nothing the hooks read may live in RAM2, a stock overrun damaged the tree" (tools/targets/a05.py) came from it and has been rewritten there.
 
 Tables built at start: the SCPI tree (`FUN_0801D7B8`, one caller, 0x0801E3D0) and the time/div tables
 (`FUN_08020784`, callers 0x08027B9C and 0x08027C68). There are no reference-waveform or CSV buffers of their

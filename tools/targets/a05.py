@@ -100,13 +100,38 @@ DATA_LEN = 0x834
 #                 the pattern of .bss below does not take what RAM2 marks, and RAM2 takes nothing else.
 #                 The 8 bytes behind the region (0x20001934, the tree's last link record) are fw_api.h's
 #                 FW_SCPI_SPARE, by address, as in step 5a.
-#                 What may live here. The block lies behind the stock SCPI parser's buffers (the USART
-#                 line buffer ends at 0x20000D6B). A stock overrun there damaged the command tree in
-#                 the stock firmware: commands dead until the next start, the scope itself fine. With
-#                 variables of ours here it would damage those instead. Keep the worst case what it
-#                 was: nothing that the hooks of the start-up, the display or the keys read before a
-#                 USB command has been used, and nothing that is saved (the settings, a file) and read
-#                 back at the next start. tools/build_patch.py prints every function that uses RAM2.
+#                 What may live here (2026-12-12, analysis/firmware_compare/ram2_risk.md; the rule
+#                 before said: nothing the start-up, display or key hooks read, nothing saved, because
+#                 "a stock overrun there damaged the command tree" - an overrun that was never seen,
+#                 taken from analysis/memory_reclaim.md 2, which sized the USART0 line up to
+#                 0x20000D6B; the code uses 35 bytes of it). No stock code can write into RAM2: the
+#                 block below it is the SCPI parser's (0x20000834..0x20000D6B), every stock writer of
+#                 it is bounded inside it (read and emulated), the highest byte any can reach is the
+#                 end of the 35-byte USART0 line, 0x20000C54, 279 bytes below RAM2; and after the
+#                 rework no stock code names a RAM2 address but the dead builder and add_node. The only
+#                 stock write into RAM2 is the C library's zero fill before main. That stays true while
+#                 the patch keeps three things as they are (tools/target_check.py scpi_guards checks
+#                 them at every build, tools/check_package.py again on the package):
+#                   (a) the USB splitter's '#' branch stays cut (HASH_SITE): a crafted '#' download
+#                       could replace the factory block, and *IDN? would then print it past the
+#                       reply buffer into RAM2;
+#                   (b) :SERial stays the no-op of ours: its stock setter copies up to 34 characters
+#                       into the factory block;
+#                   (c) no query handler of ours hands the stock dispatcher a string: it copies what a
+#                       query returns into its 252-byte reply buffer, and 595 characters reach RAM2.
+#                       Ours return 0 and send their replies themselves (fw_scpi_reply, the USB
+#                       sink); a new one is reviewed for that and added to SCPI_OURS there.
+#                 So state that the start-up, display and key hooks read, and data that is saved and
+#                 read back, may live here. What may not, because the block is zeroed at every start:
+#                   - anything needed before the C library's zero fill (no code of ours runs that
+#                     early: the vector table and the reset path are stock);
+#                   - anything that must outlive a restart without power-off (`:DECode REBOOT`, the
+#                     watchdog): that is RAM above the stack, the state block S with its magic word
+#                     (safe mode). On a08 S had to come here, as RAM2's first object (304 bytes above
+#                     the stack): there safe mode and the decode settings do not outlive a restart
+#                     (analysis/firmware_compare/a08_port.md 3).
+#                 tools/scpi_proof.py shows in emulation that only the patch's code touches RAM2 after
+#                 the zero fill. tools/build_patch.py prints every function that uses RAM2.
 #           The meter screen (meter.c) keeps its block elsewhere, by address and not through this
 #           script: in the USB drive's sector buffer 0x2000E8D4 (fw_api.h FW_MSC_BUF), which is free
 #           only while the scope is the command device.

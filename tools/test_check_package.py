@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Self-test of the static checks in tools/check_package.py: the patch's own code holds no way to write the flash and
-no system reset.
+no system reset; the three conditions that keep stock code out of RAM2 hold (t_ram2_conditions).
 
     python -B tools/test_check_package.py         prints `all passed`, or the failures (exit 1)
 
@@ -239,6 +239,44 @@ def t_the_build_passes():
     window = app[keep - BASE:keep - BASE + cp.KEEPSET_MAX]
     assert word(0x0804075D) in window, "keepset does not name the parameter page save: the allowance is not used"
     return f"no finding in {sum(hi - lo for lo, hi in cp.own_code(app, stock))} bytes of own code; keepset at {keep:08X}"
+
+
+def t_ram2_conditions():
+    """The three conditions that keep stock code out of RAM2 (check_package.ram2_conditions), on the current build and on
+    copies of it with one condition broken each: the '#' download back, :SERial's stock setter back, :SERial's handler
+    doing something, a query handler of ours that is neither a node of ours nor `return 0`."""
+    if not (os.path.isfile(BUILD) and os.path.isfile(STOCK_BIN)):
+        return "skipped: no build package or no extracted/mcu_app.bin here"
+    plain = upp_tool.decode(open(BUILD, "rb").read())
+    _, off, size, _ = struct.unpack_from("<IIII", plain, 0x60)
+    app, stock = bytes(plain[off:off + size]), open(STOCK_BIN, "rb").read()
+    got = cp.ram2_conditions(app, stock)
+    assert got == {"a": "", "b": "", "c": ""}, got
+    recs = {}
+    for i in range(cp.SCPI_MAX):
+        at = cp.SCPI_TABLE[0] + 16 * i
+        name = struct.unpack_from("<I", app, at - BASE)[0]
+        if name:
+            recs[cp.text(app, name)[:-1].decode("latin-1")] = at
+
+    def broken(at, data):
+        img = bytearray(app)
+        img[at - BASE:at - BASE + len(data)] = data
+        return cp.ram2_conditions(bytes(img), stock)
+    hs = cp.HASH_SITE
+    got = broken(hs[0], hs[1])
+    assert got["a"] and not got["b"] and not got["c"], got
+    got = broken(recs["SERial"] + 8, word(cp.STOCK_SERIAL_SET))
+    assert got["b"] and not got["a"], got
+    noop = struct.unpack_from("<I", app, recs["SERial"] + 4 - BASE)[0]
+    got = broken(noop - 1, bytes.fromhex("01207047"))                     # movs r0,#1; bx lr
+    assert got["b"] and not got["c"], got                                 # (a node of ours: (c) takes it as reviewed)
+    got = broken(recs["CH1"] + 4, word(FLASH5 + 0x101))                   # a query of ours nobody reviewed
+    assert got["c"] and not got["a"] and not got["b"], got
+    standin = struct.unpack_from("<I", app, recs["MEASurement"] + 4 - BASE)[0]
+    got = broken(recs["CH1"] + 4, word(standin))                          # the stand-in (returns 0): allowed
+    assert not got["c"], (hex(standin), got)
+    return "the build: all three hold; each broken copy fails its own condition"
 
 
 def main():

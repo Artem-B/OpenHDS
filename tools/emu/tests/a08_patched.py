@@ -3,11 +3,17 @@
 stock A08 and against the patch on its own program ("A05"). PC only; not a unittest (the unittests of this folder
 are A05's and stay what they are); nothing is sent to a scope.
 
-    python tools/emu/tests/a08_patched.py [section ...] [--out analysis/emu_a08/patched] [--steps N]
+    python tools/emu/tests/a08_patched.py [section ...] [--out analysis/emu_a08/patched] [--steps N] [--no-cache]
 
     --p8 fw/build_a08/usb/Scope.upp            the patched A08 package
-    --p5 fw/build_targets_check/usb/Scope.upp  the patched A05 package, built from the same sources
+    --p5 fw/build_targets_check/usb/Scope.upp  the patched A05 package, built from the same sources (the same build id:
+                                               build_patch.py --out fw/build_targets_check --build-id <p8's id>)
     --s8 owon_firmwares/Scope.upp              stock A08
+    --no-cache                                 boot every machine from the reset vector (tools/emu/.cache not used)
+
+The run starts by naming both patched packages (path, build id, SHA-256). Their build ids must be the same: a pair
+from different sources (a stale --p5) is a failure of its own, named first, and every difference below may then be
+the sources' and not the programs'. (2026-12-12: the default --p5 still held build 29377627 while --p8 was 29860315.)
 
 All machines are an HDS2102S (factory block HDS2102S_LS / HDS2102S, version text V4.10.0, serial 00000000, language
 English), so that the same model runs both programs. Sections (all by default):
@@ -61,6 +67,7 @@ CFG_FLASH_LEN = 0x177000                 # what the firmware's checksum reads of
 LOG = open(os.devnull, "w")
 START = __import__("time").time()
 OUT, LINES, FAILS = None, [], []
+CACHE = True                             # --no-cache: every machine boots from the reset vector
 
 
 def say(text=""):
@@ -84,7 +91,7 @@ def addr(m, a05):
 
 
 def mk(path, boot=True, cache=True):
-    m = Machine(load_image(path), model=MODEL, version=VERSION, serial=SERIAL, log=LOG, boot=boot, cache=cache)
+    m = Machine(load_image(path), model=MODEL, version=VERSION, serial=SERIAL, log=LOG, boot=boot, cache=cache and CACHE)
     if boot:
         english(m)
     return m
@@ -385,9 +392,13 @@ def sec_stockmenus(a):
 def sec_fuzz(a):
     say(f"fuzz: {a.steps} random keys each, patched A05 beside patched A08")
     keys = [17, 6, 7, 15, 10, 1, 2, 3, 4, 11, 12, 13, 14, 8, 18, 5]
-    for name, setup, seed in (("strips off", [], 11), ("strips on", [":DECode X 1"], 12), ("strips on, stock menus byte untouched, theme 2", [":DECode X 1", ":DECode THEme 2"], 13)):
+    # (each run its own section name: before 2026-12-12 the second and third were both "fuzz_strips_on", so their
+    # failure lines and difference pictures could not be told apart)
+    for tag, name, setup, seed in (("strips_off", "strips off", [], 11), ("strips_on", "strips on", [":DECode X 1"], 12),
+                                   ("strips_on_theme2", "strips on, stock menus byte untouched, theme 2",
+                                    [":DECode X 1", ":DECode THEme 2"], 13)):
         p5, p8 = mk(a.p5), mk(a.p8)
-        pr = Pair("fuzz_" + name.split(",")[0].replace(" ", "_"), p5, p8, ["patched A05", "patched A08"])
+        pr = Pair("fuzz_" + tag, p5, p8, ["patched A05", "patched A08"])
         for cmd in setup:
             pr.scpi(cmd, compare=False)
         pr.wait(900, "set up")
@@ -804,7 +815,7 @@ SECTIONS = {"boot": sec_boot, "safe": sec_safe, "walk": sec_walk, "stockmenus": 
 
 
 def main():
-    global OUT
+    global OUT, CACHE
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sections", nargs="*", help="which sections (default: all): " + " ".join(SECTIONS))
     ap.add_argument("--p8", default=os.path.join(ROOT, "fw", "build_a08", "usb", "Scope.upp"))
@@ -812,9 +823,21 @@ def main():
     ap.add_argument("--s8", default=os.path.join(ROOT, "owon_firmwares", "Scope.upp"))
     ap.add_argument("--out", default=os.path.join(ROOT, "analysis", "emu_a08", "patched"))
     ap.add_argument("--steps", type=int, default=150, help="keys per fuzz run")
+    ap.add_argument("--no-cache", action="store_true", help="boot every machine from the reset vector")
     a = ap.parse_args()
+    CACHE = not a.no_cache
     OUT = a.out
     os.makedirs(OUT, exist_ok=True)
+    say(f"packages ({'no boot cache' if a.no_cache else 'booted states from tools/emu/.cache where there is one'}):")
+    ids = {}
+    for flag, path in (("--p5", a.p5), ("--p8", a.p8), ("--s8", a.s8)):
+        im = load_image(path)
+        ids[flag] = im.build_id()
+        say(f"  {flag} {os.path.relpath(path, ROOT)}: build {ids[flag]}, sha256 {im.sha256[:16]}, program {im.target.name}")
+    if ids["--p5"] != ids["--p8"]:
+        fail(f"packages: --p5 is build {ids['--p5']}, --p8 build {ids['--p8']}: not built from the same sources (rebuild "
+             f"--p5 with build_patch.py --build-id {ids['--p8']}, or name another --p5); differences below may be the sources'")
+    say()
     for name in a.sections or list(SECTIONS):
         try:
             SECTIONS[name](a)

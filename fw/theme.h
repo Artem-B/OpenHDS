@@ -43,8 +43,9 @@ void        theme_slot_named(unsigned s);
 
 /* The theme file (1:/THEMEn.TXT): the theme editor's JSON (tools/theme_editor.html, the files in themes/).
  * theme_parse: 1 = text[0..len) is a theme - "format" "hds2202s-theme", "version" 1, all 13 colours
- * "3".."15" as "#RRGGBB"; then out holds it (used = 1; the name, up to 15 characters, characters
- * outside ASCII as '?', "" if it has none). 0 = not one; out is untouched. Blanks, CR LF, a UTF-8
+ * "3".."15" as "#RRGGBB" (exactly those keys: "03", "1x" or "a" is another key, left alone); then out
+ * holds it (used = 1; the name, up to 15 characters, characters outside printable ASCII as '?', a
+ * \u escape one character, "" if it has none). 0 = not one; out is untouched. Blanks, CR LF, a UTF-8
  * BOM, the order of the keys and other keys do not matter.
  * theme_json: t in the editor's layout, NUL-terminated; its length, or 0 if it does not fit in max. */
 int         theme_parse(const char *text, unsigned len, struct theme_own *out);

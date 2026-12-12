@@ -155,8 +155,9 @@ class Files(unittest.TestCase):
 
     def test_a_file_the_scope_reads_right(self):
         """The scope reads at most 511 bytes of a theme file (fw/decode_ui.c theme_read: more is cut off, and the
-        theme then fails without a word), takes no \\u escapes (fw/theme.c js_str: `\\x` is x, so "Caf\\u00e9" shows
-        "Cafu00e9") and shows 15 printable ASCII characters of a name. So a file written here names the theme as the
+        theme then fails without a word), read \\u escapes wrongly before 2026-12-12 (fw/theme.c js_str: `\\x` was x, so
+        "Caf\\u00e9" showed "Cafu00e9"; now "Caf?") and shows 15 printable ASCII characters of a name. So a file written
+        here names the theme as the
         page keeps a name (clean_name), is UTF-8 without escapes, and cuts an author that would not fit."""
         def scope_name(raw):                    # what js_str and theme_parse make of "name" in the first 511 bytes
             raw = raw[:511]

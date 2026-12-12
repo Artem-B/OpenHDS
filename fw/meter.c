@@ -66,8 +66,8 @@
  * is wrong (first use; a stack overflow from above; the drive) the block is set up again and its
  * numbers start from nothing, and its fields are put in range before they are used as an index.
  *   MM, the reading, the statistics, the log row and the list: about 250 bytes in RAM2 (fw/ram2.h),
- *     so they go on while the scope is a USB drive (the user, 2026-12-04). An exception to RAM2's
- *     rule (link.ld): the display hooks read it; its two words make damage a fresh start.
+ *     so they go on while the scope is a USB drive (the user, 2026-12-04). Zeroed at every start
+ *     (tools/targets/a05.py RAM2); its two words make a damaged block a fresh start.
  *   MT, the trend: 240 columns, about 2 KB, in the sector buffer of the USB drive (FW_MSC_BUF), which
  *     no stock code touches while the scope is the command device. While it is a drive the PC has
  *     the buffer: the trend pauses (the screen says so) and starts again afterwards.

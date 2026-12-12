@@ -45,6 +45,9 @@ These are not in the firmware. Put one on the scope as one of your own themes (u
 
 ## The file
 
-Plain JSON: a name (up to 15 characters), an optional author, and colours 3 to 15 of the scope's 16 as `#RRGGBB`.
+Plain JSON: a name (up to 15 characters), an optional author, and colours 3 to 15 of the scope's 16 as `#RRGGBB`,
+under the keys `"3"` to `"15"` written exactly so (the scope takes `"03"`, `"1x"` or `"a"` for another key, and a theme
+that gives a colour only under such a key is missing that colour). The scope shows a name's letters outside plain ASCII
+as `?`: one `?` for a `\u00e9` escape, one per byte for a letter written as UTF-8.
 The scope keeps 16 bits per colour (5 red, 6 green, 5 blue), so a colour may come back slightly different. What
 each colour paints: the theme editor shows it when you click on its preview.

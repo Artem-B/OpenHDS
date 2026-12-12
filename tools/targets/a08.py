@@ -79,6 +79,11 @@ RAM = ("RAM", ".bss", 0x2000FED0, 0x20010000)
 # (131 records of 8; records 1..128 used). From the tree's first byte to the end of the last link the builder writes:
 # 3,128 bytes (a05: 3,016). The 16 bytes behind it are the two link records no node uses (a05: one, 8 bytes);
 # the next address the stock code uses is 0x200019E8.
+# What may live here: a05.py's rule at RAM2, which holds here for the same reasons (analysis/firmware_compare/
+# ram2_risk.md: the parser block below is A05's moved up by 0x34; the highest stock write is 0x20000C88, 279 bytes below
+# RAM2; the only stock write into RAM2 is the C library's zero fill before main, 0x08026F40), under the same three
+# conditions, which tools/target_check.py scpi_guards checks for this target too. Here the state block S is RAM2's
+# first object (build_patch.py TARGET_OPTIONS): zeroed at every start, so nothing of it outlives a restart.
 RAM2 = ("RAM2", ".bss2", 0x20000DA0, 0x200019D8)
 SCPI_SPARE = (0x200019D8, 0x200019E8)
 

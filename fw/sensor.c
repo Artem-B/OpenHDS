@@ -74,8 +74,8 @@ int32_t sen_temp_out(int32_t mc, unsigned tunit)
 
 /* ---- the settings ----------------------------------------------------------------------------------------
  * In RAM2: zero after every start (no setting: sen_ready makes it the defaults on the first use), read from the
- * file 1:/METER.TXT by decode_ui.c's main loop, written there after a change. An exception to RAM2's rule
- * (link.ld): what is read from a file, as the own themes. Every byte of a setting is defined (the texts are filled
+ * file 1:/METER.TXT by decode_ui.c's main loop, written there after a change (zeroed at every start, as the own
+ * themes: tools/targets/a05.py RAM2). Every byte of a setting is defined (the texts are filled
  * with NULs to their end): two settings are equal when their bytes are. */
 RAM2 struct sen_set sen;
 RAM2 uint8_t sen_gen, sen_dirty, sen_loaded, sen_file;

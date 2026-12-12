@@ -2279,8 +2279,8 @@ static int res_key(int key)                       /* a key while the list is ope
 FAR static int draw_ours(void *fb)
 {
     int y = Y_LAST, side = 0;
-    /* (res_open is not touched here: it is in RAM2, which nothing of ours may read or write while the
-     * scope idles - tools/scpi_proof.py counts on that. The two keys that open a list put it right.) */
+    /* (res_open is not touched here: the two keys that open a list put it right. Until 2026-12-12 the reason was
+     * also that nothing of ours might touch RAM2 while the scope idles; that rule is gone, tools/targets/a05.py RAM2.) */
     /* S survives warm resets; never trust it further than the bounds draw_overlay relies on */
     if (FW_MODE == MODE_DMM) {                    /* the meter screen over the stock one, else the logger's line on the stock screen; */
         if (!meter_draw(fb) && S.logging)         /* over it a System list of ours (scope_lists.c sm_dmm_key) */
@@ -2905,7 +2905,16 @@ struct reply {                                    /* a reply being written (on t
     uint8_t  dead;                                /* the host does not read: nothing more is sent */
 };
 static struct reply *rep;
+/* rlen is set by reply_begin before every reply and read only while a command's reply is written: what RAM2 may hold
+ * (tools/targets/a05.py). A --trace build (FW_TRACE, tools/build_patch.py) puts it there where the state block S fills
+ * RAM: that frees its byte and the 3 bytes of padding behind it for the tracer's word (fw/trace.c trace_magic; RAM is
+ * 536 of 536 bytes on a05, and RAM2 has room for 1 byte in the padding before meter.c's block). The normal build keeps
+ * it where it was. */
+#if defined FW_TRACE && !defined FW_STATE_RAM2
+static RAM2 uint8_t rlen;
+#else
 static uint8_t rlen;
+#endif
 
 static void reply_begin(struct reply *r)
 {
@@ -3255,7 +3264,7 @@ static void set_colour(const char *w)
 }
 
 /* ---- own themes: the files 1:/THEME1.TXT .. THEME8.TXT (theme.c; analysis/theme_design.md) ----------
- * In RAM2, new at every start (an exception to its rule, link.ld: what is read from a file): the slots
+ * In RAM2, new at every start (zeroed by the start-up: the files are read again after it): the slots
  * read this session (a bit each), the slots to write and to empty (`:DECode THEme SAVE / DEL`), and the
  * text of one file. One file action per main-loop pass, from decode_task and never from a key or SCPI
  * handler, and only while the scope is the command device: as a USB drive the PC has the drive, and

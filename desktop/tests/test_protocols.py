@@ -858,11 +858,16 @@ class AgreesWithTheFirmware(unittest.TestCase):
             self.assertEqual(text(spi.events(*pair)), self.firmware("spi", sp.interleave(sp.codes(pair[0]), sp.codes(pair[1]))))
 
     def test_can(self):
+        crc_11111 = sp.can_frame(0x02A, [0x11, 0x22])
         cases = [(sp.can(), 8), (sp.can(spb=5), 5), (sp.can(spb=12.5), 12.5),
                  (sp.can([sp.can_frame(0x123, [0x11, 0x22, 0x33], bad_crc=True)]), 8),
                  (sp.can([sp.can_frame(0x7FF, [0, 0], stuff_error=True), sp.can_frame(0x123, [0x11])], gap=10), 8),
                  (sp.can([sp.can_frame(0x321, [0x55], ack=False), sp.can_frame(0x321, [0, 0], rtr=True)]), 8),
-                 (sp.can([sp.can_frame(0x1ABCDEF0, list(range(8)), ext=True)]), 8)]
+                 (sp.can([sp.can_frame(0x1ABCDEF0, list(range(8)), ext=True)]), 8),
+                 # CRCs that end in five equal bits (00000, 11111): the stuff bit behind them comes before the CRC delimiter
+                 (sp.can([sp.can_frame(0x015, [0x11, 0x22]), sp.can_frame(0x02A, [0x11, 0x22])], gap=10), 8),
+                 # ... and without it the sixth equal bit is a stuff error
+                 (sp.can([crc_11111[:-11] + crc_11111[-10:], sp.can_frame(0x015, [0x11, 0x22])], gap=10), 8)]
         for levels, spb in cases:
             self.assertEqual(text(can.events(levels, int(spb * 256))), self.firmware("can", sp.codes(levels), 1_000_000, spb))
 
