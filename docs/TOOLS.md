@@ -96,7 +96,7 @@ will have to change (`jlink_flash_app.py` also takes it from the `JLINK` environ
 
 | Tool | What it does |
 |---|---|
-| `tools/mcu_backup.py` | A read-only backup of the chip's whole flash, read twice and compared (J-Link, or ST-Link / CMSIS-DAP through OpenOCD) |
+| `tools/mcu_backup.py` | A read-only backup of the chip's whole flash, read twice and compared (J-Link, or ST-Link / CMSIS-DAP through OpenOCD). It asks the chip how much flash it has (512 KB or 1 MB) and reads all of it; `--size <KB>` reads a given amount. `tools/test_mcu_backup.py` checks it without a probe |
 | `tools/jlink_flash_app.py` | Writes an application image and restarts it without the scope switching off. This is the way back from a failed install |
 | `tools/screen_grab.py` | A screenshot of the whole screen, traces included |
 | `tools/mem_grab.py` | The stopped acquisition's sample memory |

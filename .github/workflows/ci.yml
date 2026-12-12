@@ -112,6 +112,9 @@ jobs:
       - name: test_usb_backup (the flash backup's checks, against a stand-in for the scope)
         working-directory: tools
         run: python -B test_usb_backup.py
+      - name: test_mcu_backup (the probe backup reads the whole flash, 512 KB or 1 MB; a stand-in for the probe program)
+        working-directory: tools
+        run: python -B test_mcu_backup.py
       - name: the emulator's build-number reader
         run: python -B tools/emu/tests/test_build_id.py
       - name: numpy for test_trigger_position

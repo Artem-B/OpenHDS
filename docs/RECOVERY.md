@@ -70,6 +70,12 @@ calibration. It writes nothing and does not stop the chip, so the scope can keep
 python tools/mcu_backup.py jlink                 (or: stlink, cmsis-dap)
 ```
 
+**How much flash a scope has depends on its hardware version: 512 KB or 1 MB.** The script asks the chip first and
+reads all of it (`summary.txt` says what the chip reports). Until 2026-12-12 it read 512 KB whatever the chip had: a
+`flash.bin` of 524,288 bytes from a scope with 1 MB is **not whole** (its calibration and part of its program are in
+the second half) and cannot restore that scope. If you took a backup before that date, run the script again and
+check the size it reports. Scopes known to have 512 KB: those on V2.5.1, V4.7.1 and V8.8.2.
+
 The script reads the flash twice, checks that both reads are the same and not blank, and ends with
 **BACKUP OK** and the folder it wrote to (`backups/mcu_<date>_<time>/flash.bin`; git ignores `backups/`). It
 finds J-Link Commander or OpenOCD on the PATH or in the usual place; else set `JLINK` or `OPENOCD` to the
@@ -80,12 +86,14 @@ By hand with J-Link Commander, if you prefer:
 ```
 JLink -device CORTEX-M4 -if SWD -speed 1000
 connect
+mem16 1FFFF7E0, 1
 savebin flash.bin, 0x08000000, 0x80000
 savebin flash2.bin, 0x08000000, 0x80000
 exit
 ```
 
-and compare the two files (`fc /b flash.bin flash2.bin` on Windows, `cmp` elsewhere).
+`mem16 1FFFF7E0, 1` prints the flash size in KB as a hex number: `0200` is 512 KB and the lines above are right;
+`0400` is 1 MB, and both `savebin` lines then need `0x100000` in place of `0x80000`. Then compare the two files (`fc /b flash.bin flash2.bin` on Windows, `cmp` elsewhere).
 
 - Connect as **CORTEX-M4**, not as the GD32 chip, for reading: a chip profile may offer to "unlock" or
   "unsecure" a chip it cannot read, and that **erases** it. Answer **no** to any such offer, here and later.
@@ -94,7 +102,7 @@ and compare the two files (`fc /b flash.bin flash2.bin` on Windows, `cmp` elsewh
 - **Keep the backup private.** It is OWON's firmware and your own scope's calibration. OpenHDS never publishes
   such files, and nobody else's backup is a substitute for yours.
 
-What is where in `flash.bin`:
+What is where in `flash.bin` (a scope with 512 KB; one with 1 MB has its program from 0x0800D000 and its calibration near the end):
 
 | Address | Offset in the file | What |
 |---|---|---|
