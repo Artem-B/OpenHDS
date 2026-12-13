@@ -523,6 +523,8 @@ static const char *hori_label(unsigned row)
 {
     static const char *const n[H_ROWS] = {"Timebase", "Position", "Position to centre", "Acquire", "Memory depth", "XY mode",
                                           "Refresh rate", "Counter"};
+    if (row == H_XY)                              /* (2026-12-12) the row names what it offers: the Bode screen needs the generator */
+        return fw_has_generator() ? "XY / FFT / Bode" : "XY / FFT";
     return row < H_ROWS ? n[row] : "";
 }
 
@@ -553,7 +555,7 @@ static int hori_value(unsigned row, char *out)
     case H_DEPTH:                                 /* stock refuses a change while stopped */
         return sm_text(out, FW_DEPTH_IDX ? "8K" : "4K") | (fw_is_stopped() == 1 ? WHY(N_STOPPED) : 0);
     case H_XY:
-        return FW_XY ? MV_ON : MV_OFF;
+        return sm_text(out, FW_XY ? "XY" : decode_plot() == 2 ? "Bode" : decode_plot() == 1 ? "FFT" : "Off");
     case H_REFRESH:
         return sm_text(out, FW_REFRESH ? "Low" : "High");
     case H_COUNTER:
@@ -583,9 +585,16 @@ static void hori_change(unsigned row, int dir)
         if (fw_is_stopped() != 1)
             fw_acq_depth(!FW_DEPTH_IDX);
         break;
-    case H_XY:                                    /* the menu routine, not the SCPI setter (which stores the byte too early) */
-        fw_xy_mode(!FW_XY);
+    case H_XY: {                                  /* the menu routine, not the SCPI setter (which stores the byte too early) */
+        unsigned v = FW_XY ? 1u : decode_plot() ? 1u + (unsigned)decode_plot() : 0u, n = fw_has_generator() ? 4u : 3u;
+        v = (v + (dir > 0 ? 1u : n - 1u)) % n;    /* Off, XY, FFT, Bode (the last two: screens of ours, decode_ui.c) */
+        if (FW_XY && v != 1u)
+            fw_xy_mode(0);
+        decode_plot_set(v >= 2u ? (int)v - 1 : 0);
+        if (v == 1u)
+            fw_xy_mode(1);
         break;
+    }
     case H_REFRESH:
         fw_refresh(!FW_REFRESH);
         break;

@@ -284,6 +284,17 @@ __attribute__((naked, noinline, unused)) static const char *fw_cursor_volt_text(
 /* generator: program the current waveform (FUN_08013DF0); the sine table is only re-uploaded
  * when this flag is 0 (DAT_2000F9CC) */
 #define fw_gen_program    FW_FN(0x08013DF0, void (*)(void))
+/* (2026-12-13, the Bode sweep) The generator's settings block (settings + 0x170) and two of its routines. The waveform
+ * (0 = sine), the amplitude in mVpp at the load, the output flag (== 1: on). fw_gen_out("ON" / "OFF") is the handler
+ * of SCPI `:CHANnel`: the flag and the output's two FPGA registers, nothing else (no mode test, no drawing).
+ * fw_gen_clamp brings amplitude and offset into their limits (10 mV steps; 20 mVpp .. 5 Vpp into High Z less twice
+ * the offset) and recomputes the levels derived from them; fw_gen_program then plays the settings. Not used: the
+ * handler of `:FUNCtion`, which switches the output on whatever it is given. */
+#define FW_GEN_WAVE       (*(volatile uint8_t *)FWA(0x20001DD0))
+#define FW_GEN_AMPL       (*(volatile int32_t *)FWA(0x20001DE8))
+#define FW_GEN_ON         (*(volatile uint32_t *)FWA(0x20001E30))
+#define fw_gen_out        FW_FN(0x0802C3D8, int (*)(const char *))
+#define fw_gen_clamp      FW_FN(0x0803EC00, void (*)(void))
 /* The model. The whole family (HDS2102/2202, HDS242/272, the HDS300 "SE" models) runs this program and decides every
  * variant from the internal model name the factory block holds (analysis/firmware_compare/README.md); the start-up
  * code copies the block to RAM. FUN_08016D8C is the stock test for a generator: an 'S' after the fourth character

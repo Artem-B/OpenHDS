@@ -6,6 +6,7 @@ import math
 import os
 import shutil
 import tempfile
+import time
 import unittest
 
 import app_helpers as ah
@@ -167,6 +168,19 @@ class Refusals(BodeCase):
         ah.pump(lambda: not sweep.running, "the end")
         self.assertEqual((self.asked, sets(sim)), ([], []))
         self.assertIn("multimeter mode", sweep.why)
+
+    def test_the_scope_sweeps_itself(self):
+        # the firmware's own Bode sweep (from build 29930842) runs: this one does not start, and sends nothing
+        sweep, client, sim = self.make(simbench.rc_lowpass(*RC))
+        sim.dec.update(proto="Bode", hunt=True, hunt_end=time.perf_counter() + 60, status="hunting")
+        self.assertTrue(sweep.start(bode.Settings(100.0, 1000.0, 3)))
+        ah.pump(lambda: not sweep.running, "the end")
+        self.assertEqual((self.asked, sets(sim)), ([], []))
+        self.assertIn("Bode sweep of its own", sweep.why)
+        sim.dec.update(hunt=False, status="ok")             # ended there: the mode alone does not stop this one
+        self.assertTrue(sweep.start(bode.Settings(100.0, 1000.0, 3)))
+        ah.pump(lambda: not sweep.running, "the end")
+        self.assertNotIn("of its own", sweep.why or "")
 
     def test_what_cannot_start_at_all(self):
         sweep, client, sim = self.make(simbench.rc_lowpass(*RC))

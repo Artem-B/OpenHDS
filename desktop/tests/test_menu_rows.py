@@ -153,6 +153,16 @@ class TheSimulator(unittest.TestCase):
         r = self.rows("ITEMS")
         self.assertEqual((r.ch, r.title), (2, "ITEMS CH2"))
 
+    def test_horizontal_plot_row(self):
+        # from PLOT_BUILD on the row that was "XY mode" names the plot screens too: Off / XY here
+        from scopelink.sim import PLOT_BUILD
+        self.sim.build = PLOT_BUILD
+        v = self.values("HORIZONTAL")
+        self.assertEqual(list(v)[5], "XY / FFT / Bode")
+        self.assertEqual(v["XY / FFT / Bode"], ("Off", False))
+        self.send(":HORizontal:XY ON")
+        self.assertEqual(self.values("HORIZONTAL")["XY / FFT / Bode"], ("XY", False))
+
     def test_horizontal(self):
         v = self.values("HORIZONTAL")
         self.assertEqual(list(v), ["Timebase", "Position", "Position to centre", "Acquire", "Memory depth", "XY mode",

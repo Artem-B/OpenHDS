@@ -9,6 +9,10 @@ Every USB command OpenHDS adds, with its reply, is in [SCPI.md](SCPI.md).
 The Trigger, CH, Hori, Measure, Save and System keys open a list at the side of the screen in place of the bar
 along the bottom.
 
+The Horizontal list's row **XY / FFT / Bode** (it was "XY mode") switches the whole screen: Off is the scope
+screen, XY is OWON's XY mode, and FFT and Bode are plot screens of OpenHDS with their own soft keys
+([DECODING.md](DECODING.md#the-plot-screens-fft-and-bode)). Back leaves a plot screen.
+
 - **Up / down** move through the rows. Held down, they keep going. With Screen memory = Strips the screen takes
   about 0.3 s per picture, so a held arrow moves one row per picture (none goes by unseen), and it starts
   repeating 0.6 s after its first step is on the screen.

@@ -1310,13 +1310,69 @@ static void log_tick(void)
 static RAM2 uint8_t hunt_sweep;
 static RAM2 uint16_t gen_at, gen_code;            /* (step 53) `:DECode GEN L`: the next table sample, the last run's code */
 
+static int bode_ending(void);                     /* (below) */
 static void hunt_cancel(void)                     /* after hunt_stop(), for a hunt stopped by hand */
 {
     unsigned w = hunt_sweep;
+    if (bode_ending())                            /* (a Bode sweep: bode_finish puts the sweep mode back, with the rest) */
+        return;
     hunt_sweep = 0;
     if (w == 1 || w == 2)                         /* (Single before: nothing to put back) */
         if (FW_MODE == 0 && FW_TRIG_SWEEP == 2)
             fw_set_sweep(w == 1 ? "AUT" : "NORM");
+}
+
+/* (Bode) Start and Stop of the sweep as offsets from their defaults (analyze.h BODE_F0_DEFAULT: 100 Hz, 1 MHz), so that
+ * the zeroes of a fresh start are the defaults. In RAM2: written by the settings list and `:DECode OPT`. */
+static RAM2 uint8_t bode_f[2];                    /* bits 0 .. 4 the offset; bits 6, 7 of [0]: the plot screen (RAM2 has no byte to spare); */
+#define BODE_END 0x20u                            /* of [0]: a sweep was stopped or has ended: decode_task puts the scope back (bode_work) */
+#define BODE_GO  0x20u                            /* of [1]: start a sweep, from decode_task */
+#define BODE_ASK 0x40u                            /* of [1]: "the generator output goes ON" is on the plot, the next Run starts */
+#define BODE_YES 0x80u                            /* of [1]: it was answered since the screen was opened */
+enum { PLOT_OFF, PLOT_FFT, PLOT_BODE };
+static unsigned bode_set_idx(int stop)
+{
+    return ((stop ? BODE_F1_DEFAULT : BODE_F0_DEFAULT) + (bode_f[stop] & 31u)) % BODE_FREQS;
+}
+static void bode_set_put(int stop, unsigned idx)  /* Start or Stop to a frequency's index */
+{
+    bode_f[stop] = (uint8_t)((bode_f[stop] & 0xE0u) | (idx + BODE_FREQS - (stop ? BODE_F1_DEFAULT : BODE_F0_DEFAULT)) % BODE_FREQS);
+}
+static unsigned plot_mode(void)                   /* PLOT_*; the plot's marker is the sweep's (analyze.c) */
+{
+    return bode_f[0] >> 6;
+}
+static void plot_mode_set(unsigned m)
+{
+    bode_f[0] = (uint8_t)((bode_f[0] & 63u) | m << 6);
+}
+static int bode_ending(void)
+{
+    return (bode_f[0] & BODE_END) != 0;
+}
+
+/* ---- the plot screen (2026-12-12): Bode on a screen of its own, in place of the scope screen ------------------------
+ * Chosen in the Horizontal list (scope_lists.c, the row that was "XY mode"). While it is on, draw_ours paints the
+ * whole screen under the stock header (plot_draw: black over the FPGA's grid and traces, the plot by analyze.c, four
+ * soft keys of ours), the soft keys and arrows are ours (plot_key), and the Decode list and the result list open over
+ * it as they do over the scope screen with the Decode bar (bar_shown counts the plot as that bar). Back leaves it. */
+static int plot_on(void)
+{
+    return S.magic == MAGIC && FW_MODE == 0 && plot_mode() != PLOT_OFF && !FW_XY;
+}
+
+/* (Bode) The sweep sets the time base, and a stopped scope takes only the time bases of its record (it zooms): so the
+ * scope runs (sweep Auto) while the first frequency is set, and again while everything is put back; then the sweep mode
+ * it had, Single too (it is armed again). */
+static void bode_finish(void)
+{
+    unsigned w = hunt_sweep;
+    hunt_sweep = 0;
+    if (FW_MODE == 0)
+        fw_set_sweep("AUT");
+    ana_bode_end(ANA);                            /* time base, V/div and the generator's frequency as they were */
+    if (FW_MODE == 0 && w >= 2)
+        fw_set_sweep(w == 2 ? "NORM" : "SING");
 }
 
 static void hunt_start(void)
@@ -1324,17 +1380,31 @@ static void hunt_start(void)
     if (S.hunt >= HUNT_UPDATE)                    /* an update or restart is on its way */
         return;
     hunt_sweep = (uint8_t)(1u + (FW_TRIG_SWEEP < 3 ? FW_TRIG_SWEEP : 0u));
+    if (S.proto == M_BODE) {
+        fw_set_sweep("AUT");
+        if (!ana_bode_begin(ANA, bode_set_idx(0), bode_set_idx(1), S.aopt)) {
+            S.status = ST_OK;                     /* the line says why not */
+            bode_finish();
+            return;
+        }
+    }
     S.tries = 0;
     S.logged = 0;
     S.log_err = 0;
     S.status = ST_HUNTING;
     S.hunt = HUNT_ARM;
-    if (S.proto >= P_COUNT)
+    if (S.proto >= P_COUNT && S.proto != M_BODE)
         ana_reset(ANA);                           /* fresh statistics / average for this run */
 }
 
+/* A Bode sweep's own work is done from the top of decode_task (bode_work, below) and nowhere else: the stock routines
+ * for the time base, the V/div and the generator need some 400 bytes of stack themselves (measured in the emulator,
+ * 2026-12-13: under a key's or the hunt's chain the 1024 bytes there are were used up to 4). A key, a list and a command
+ * only leave a request: BODE_GO to start, BODE_END (hunt_stop) to put the scope back. */
 static void hunt_stop(void)
 {
+    if (S.proto == M_BODE && (S.hunt == HUNT_ARM || S.hunt == HUNT_WAIT))
+        bode_f[0] |= BODE_END;
     S.hunt = HUNT_OFF;
     log_close();
     FW_KEY_REDRAW(0) = 1;                         /* "Stop" -> "Run" */
@@ -1342,9 +1412,9 @@ static void hunt_stop(void)
 
 static int list_open(void);                       /* the settings list (with the menu, below) */
 
-static int bar_shown(void)                        /* the Decode soft-key bar is on screen */
+static int bar_shown(void)                        /* the Decode soft-key bar is on screen, or the plot screen with its keys */
 {
-    return FW_MODE == 0 && FW_MENU_CUR == 6 && FW_MENU_VISIBLE == 1;
+    return FW_MODE == 0 && ((FW_MENU_CUR == 6 && FW_MENU_VISIBLE == 1) || plot_on());
 }
 
 /* The restart time in S.log_sync has come. Restarts through the bootloader, which installs
@@ -1360,6 +1430,7 @@ static void restart_when_due(void)
 }
 
 static void hunt_tick(void);                      /* logger and packet hunt, below */
+static void bode_work(void);
 static void key_turn(void);                       /* the keys that wait while strips draw, below */
 
 /* Replaces main's `bl FUN_08016048` (r0 = 2), once per main-loop pass: the same context as key
@@ -1462,8 +1533,13 @@ void decode_task(int arg)
     else {
         meter_away();                             /* (the meter screen's next frame is a whole one again) */
         meter_scope_tick();                       /* the multimeter's reading on the scope screen, if it is on (step 38) */
+        if (plot_mode() != PLOT_OFF && S.proto != (plot_mode() == PLOT_BODE ? M_BODE : M_FFT)) {     /* another Mode was chosen in the list: the scope screen again */
+            plot_mode_set(PLOT_OFF);
+            fw_redraw_wave();
+        }
     }
     hunt_tick();
+    bode_work();
 }
 
 /* ---- the list keys during a long pass in scope mode ----------------------------------------------------------
@@ -1529,6 +1605,30 @@ static __attribute__((noinline)) void key_turn(void)
 #endif
 }
 
+static void emit_uart(void);
+static __attribute__((noinline)) void bode_work(void)    /* a Bode sweep's requests and its next step, with little stack under them */
+{
+    if (bode_f[0] & BODE_END) {                   /* stopped or ended: the scope as it was */
+        bode_f[0] &= (uint8_t)~BODE_END;
+        bode_finish();
+    } else if (bode_f[1] & BODE_GO) {
+        bode_f[1] &= (uint8_t)~BODE_GO;
+        if (!S.hunt && FW_MODE == 0 && S.proto == M_BODE) {
+            hunt_start();
+            if (S.hunt)
+                ana_bode_tune(ANA);               /* the generator and the first frequency */
+        }
+    } else if (S.hunt && S.proto == M_BODE) {
+        int r = ana_bode_step(ANA);
+        if (r == 2) {
+            ana_bode_tune(ANA);                   /* the next frequency */
+        } else if (r) {
+            emit_uart();
+            hunt_stop();
+        }
+    }
+}
+
 static __attribute__((noinline)) void hunt_tick(void)
 {
     log_tick();
@@ -1546,19 +1646,27 @@ static __attribute__((noinline)) void hunt_tick(void)
         return;
     }
     if (S.hunt == HUNT_ARM) {
+        if (S.proto == M_BODE && !ana_bode_arm(ANA))  /* the circuit's settling time after the new frequency */
+            return;
+        if (S.proto == M_FFT && plot_on())
+            ana_fft_wait(ANA, 1);
         fw_set_sweep("SING");
         S.tries++;
         S.hunt = HUNT_WAIT;
         fw_redraw_wave();                         /* overlay shows the try count */
         return;
     }
-    if (!fw_is_stopped())                         /* waiting for the single shot */
+    if (!fw_is_stopped()) {                       /* waiting for the single shot */
+        if (S.proto == M_BODE ? ana_bode_force(ANA) : S.proto == M_FFT && plot_on() && ana_fft_wait(ANA, 0))
+            fw_trig_force(0);                     /* (the fit, and a spectrum, need no trigger point: any capture will do) */
         return;
-    if (S.proto >= P_COUNT) {                     /* analysis: every capture, Mask stops on a fail */
+    }
+    if (S.proto >= P_COUNT) {                     /* analysis: every capture, Mask stops on a fail, Bode at its last point */
         int stop = run_decode();
         if (S.logging && S.proto == M_MEAS)
             log_analysis();
-        emit_uart();
+        if (S.proto != M_BODE || stop)
+            emit_uart();
         if (stop) {
             hunt_stop();
             return;
@@ -1708,7 +1816,7 @@ static __attribute__((noinline)) int draw_overlay(void *fb)
         "Result no longer in memory: decode again", "Slow timebase: needs Screen memory = Strips",
     };
     /* a line more while a hunt logs, or runs an analysis: its status, below the result */
-    int extra = S.hunt != HUNT_OFF && (S.logging || S.proto >= P_COUNT), lines, y0;
+    int extra = S.hunt != HUNT_OFF && (S.logging || (S.proto >= P_COUNT && S.proto != M_BODE)), lines, y0;   /* (Bode's own line counts its points) */
     if (S.warn) {                                 /* at the other edge */
         int yw = S.place == PLACE_TOP ? Y_LAST : Y_TOP;
         panel(fb, yw, 1);
@@ -2045,7 +2153,7 @@ static unsigned res_total(void)                   /* the rows the result has */
     switch (res_kind(&p, &first, &n)) {
     case RES_ANA:
         for (unsigned l = 1; l < ANA_LINES; l++)
-            r += ana_line(ANA, S.proto, S.aopt, S.ch, l, res_count) != 0;
+            r += ana_has(ANA, S.proto, S.aopt, S.ch, l, res_count) != 0;
         break;
     case RES_HEX:
         r = (n + RES_PER_ROW - 1u) / RES_PER_ROW;
@@ -2085,8 +2193,8 @@ static const char *res_label(unsigned row)
     switch (res_kind(&p, &first, &n)) {
     case RES_ANA:
         for (unsigned l = 1, k = 0; l < ANA_LINES; l++)
-            if (ana_line(ANA, S.proto, S.aopt, S.ch, l, res_text) && k++ == row)
-                return res_text;
+            if (ana_has(ANA, S.proto, S.aopt, S.ch, l, res_text) && k++ == row)
+                return ana_line(ANA, S.proto, S.aopt, S.ch, l, res_text) ? res_text : "";
         break;
     case RES_RDM:
         if (res_field(&p, n, row, res_text, &at))
@@ -2276,9 +2384,128 @@ static int res_key(int key)                       /* a key while the list is ope
 /* Everything of ours that lies over the stock picture (S.magic == MAGIC), drawn with fb: the
  * framebuffer, or a strip of it (strip.h). Returns the line for a stock message: the bottom one,
  * or above our block. */
+static __attribute__((noinline)) void plot_ask(uint8_t *fb)   /* the sweep switches the generator's output on: said once, before the first */
+{
+    char t[40], *p = put_str(t, "Sine ");
+    *put_str(ana_gen_ampl_text(p), ". Run again to start") = 0;
+    menu_fill(fb, 44, 76, 232, 40, 2);
+    menu_fill(fb, 44, 76, 232, 1, 5);
+    menu_fill(fb, 44, 115, 232, 1, 5);
+    menu_fill(fb, 44, 76, 1, 40, 5);
+    menu_fill(fb, 275, 76, 1, 40, 5);
+    fw_draw_text(52, 80, "The generator output goes ON", 0, 5, 0, fb);
+    fw_draw_text(52, 97, t, 0, 1, 0, fb);
+}
+
+static __attribute__((noinline)) void plot_keys(uint8_t *fb, int marker)
+{
+    static const char *const name[4] = {"Run", "Marker", "Details", "Settings"};
+    for (int k = 0; k < 4; k++) {
+        int x = 2 + 80 * k;
+        menu_fill(fb, x, 212, 76, 28, 4);
+        menu_fill(fb, x, 212, 76, 1, 11);
+        menu_fill(fb, x, 212, 1, 28, 11);
+        menu_fill(fb, x + 75, 212, 1, 28, 11);
+        fw_draw_text(x + 8, 218, k == 0 && S.hunt ? "Stop" : name[k], 0, k == 1 && marker ? 5 : 1, 0, fb);
+    }
+}
+
+/* (flat: each part a function of its own, so that no big frame of ours lies under the stock text routine's) */
+static __attribute__((noinline)) void plot_draw(uint8_t *fb)
+{
+    int fft = plot_mode() == PLOT_FFT;
+    menu_fill(fb, 0, 20, 320, 220, 2);            /* over the stock picture; opaque, so the FPGA draws no grid or trace */
+    if (fft)
+        ana_plot_fft(fb, ANA, S.aopt);
+    else
+        ana_plot_bode(fb, ANA, bode_set_idx(0), bode_set_idx(1));
+    if (!fft && (bode_f[1] & BODE_ASK))
+        plot_ask(fb);
+    plot_keys(fb, fft ? ana_fft_marker(ANA, 0) != 0 : ana_bode_marker(ANA, 0) != 0);
+}
+
+static void set_mode(int m);
+void decode_plot_set(int m)                       /* scope_lists.c: the screen, PLOT_OFF or PLOT_BODE */
+{
+    if (S.magic != MAGIC)
+        return;
+    if (S.hunt && S.proto == M_BODE) {            /* a sweep runs: it is stopped, and that is all this press does */
+        hunt_stop();
+        return;
+    }
+    if (bode_ending())
+        return;                                   /* (its settings are not back yet: the next pass) */
+    if (S.hunt) {
+        hunt_stop();
+        hunt_cancel();
+    }
+    if (m != PLOT_OFF && S.proto != (m == PLOT_BODE ? M_BODE : M_FFT))
+        set_mode(m == PLOT_BODE ? M_BODE : M_FFT);
+    if (m != PLOT_OFF && list_open())
+        S.menu.flags = 0;
+    plot_mode_set((unsigned)m);
+    bode_f[1] &= 63u;                             /* (the question again at the next sweep from the screen) */
+    fw_redraw_wave();
+}
+
+int decode_plot(void)
+{
+    return S.magic == MAGIC ? (int)plot_mode() : PLOT_OFF;
+}
+
+static void stop_or_clear(void);
+static void res_toggle(void);
+/* (not through decode_menu_key: its Run may decode a stopped capture, and that chain under our_key is too deep) */
+static __attribute__((noinline)) int plot_key(int key)    /* 1 = the plot's: the soft keys, the arrows, Back */
+{
+    unsigned ask = bode_f[1] & BODE_ASK, fft = plot_mode() == PLOT_FFT;
+    bode_f[1] &= (uint8_t)~BODE_ASK;              /* any key takes the question off; Run answers it */
+    if (key == 1) {                               /* Run / Stop: the sweep; the FFT of every capture until Stop */
+        if (S.hunt) {
+            stop_or_clear();
+        } else if (!fft && !ask && !(bode_f[1] & BODE_YES)) {
+            bode_f[1] |= BODE_ASK;                /* the first sweep since the screen was opened: say what it switches on */
+        } else if (fft) {
+            hunt_start();
+        } else {
+            bode_f[1] |= BODE_YES | BODE_GO;      /* (the sweep starts from decode_task) */
+        }
+    } else if (key == 2) {                        /* Marker: on (Bode: the middle of what was swept; FFT: the highest column), off */
+        if (fft)
+            ana_fft_marker(ANA, 1);
+        else
+            ana_bode_marker(ANA, 1);
+    } else if (key == 3) {                        /* Details: the result as a list */
+        res_toggle();
+    } else if (key == 4) {                        /* Settings: the Decode list */
+        S.menu.flags = list_open() ? 0 : MENU_OPEN;
+        S.menu.sel = S.menu.top = 0;
+        L.open = 0;
+        res_open = 0;
+    } else if (key == KEY_LEFT || key == KEY_RIGHT) {
+        if ((fft ? ana_fft_marker(ANA, 0) : ana_bode_marker(ANA, 0)) && arrow_step(key)) {
+            if (fft)
+                ana_fft_marker(ANA, key == KEY_RIGHT ? 2 : 3);
+            else
+                ana_bode_marker(ANA, key == KEY_RIGHT ? 2 : 3);
+        }
+    } else if (key == KEY_BACK) {
+        decode_plot_set(PLOT_OFF);
+    } else if (key == KEY_UP || key == KEY_DOWN) {    /* Bode: up = a sweep of the decade around the marker, down = Start .. Stop again; */
+        if (!fft && !S.hunt && (bode_f[1] & BODE_YES) && (key == KEY_UP ? ana_bode_zoom(ANA) : ana_bode_zoomed(ANA)))
+            bode_f[1] |= BODE_GO;                 /* (else nothing: not the channel's V/div behind the plot) */
+    } else {
+        return 0;
+    }
+    fw_redraw_wave();
+    return 1;
+}
+
 FAR static int draw_ours(void *fb)
 {
-    int y = Y_LAST, side = 0;
+    int y = Y_LAST, side = 0, plot = FW_MODE != MODE_DMM && plot_on();
+    if (plot)
+        plot_draw(fb);
     /* (res_open is not touched here: the two keys that open a list put it right. Until 2026-12-12 the reason was
      * also that nothing of ours might touch RAM2 while the scope idles; that rule is gone, tools/targets/a05.py RAM2.) */
     /* S survives warm resets; never trust it further than the bounds draw_overlay relies on */
@@ -2305,7 +2532,7 @@ FAR static int draw_ours(void *fb)
         } else {
             sm_draw_menu(&S.menu, &DECODE_MENU, fb);
         }
-    } else if (S.place < PLACE_OFF && S.view < VIEW_COUNT && S.filter < F_COUNT && S.proto < M_END && FW_MODE == 0 &&
+    } else if (!plot && S.place < PLACE_OFF && S.view < VIEW_COUNT && S.filter < F_COUNT && S.proto < M_END && FW_MODE == 0 &&
                result_check() && S.status != ST_NONE && S.status <= ST_LAST &&
                (lane_view() || (unsigned)S.page * PER_PAGE < ev_room(&S.dec))) {
         /* (result_check first: it may turn the status into "decode again") */
@@ -2313,7 +2540,7 @@ FAR static int draw_ours(void *fb)
     }
     /* The multimeter's reading (step 38, meter.c): a line at the edge, above the decoder's; a stock message goes above
      * it. With a side list open the function and the reading left of the list; under a list of the full width none. */
-    if (FW_MODE == 0 && (!side || (side == 1 && FW_SET_STYLE != 1)) && meter_scope_draw(fb, y, side) && !side)
+    if (!plot && FW_MODE == 0 && (!side || (side == 1 && FW_SET_STYLE != 1)) && meter_scope_draw(fb, y, side) && !side)
         y -= DY;
     return y;
 }
@@ -2421,6 +2648,11 @@ const char *decode_r4_owner(void)
 /* new mode: stop a hunt, drop the old result, hide R4 if the old mode drew it */
 static void set_mode(int m)
 {
+    if ((S.hunt && S.proto == M_BODE) || bode_ending()) {     /* a Bode sweep: stopped, and the scope put back by decode_task, */
+        if (S.hunt)                               /* before anything else changes (its state is in the block a new mode clears): */
+            hunt_stop();                          /* this press does only that */
+        return;
+    }
     if (S.hunt) {
         hunt_stop();
         hunt_cancel();
@@ -2489,6 +2721,10 @@ static const char *row_label(unsigned row)
 {
     static const char *const n[ROW_COUNT] = {"Mode", "Source", "Baud", "Format", "Stop on", "View", "Result text",
                                              "Log to file", "Serial out", "Menu style", "Theme", "Menus", "Packet log"};
+    if (S.proto == M_BODE && row >= ROW_SOURCE && row <= ROW_VIEW)     /* (Source has no meaning for Bode: always CH2 against CH1) */
+        return row == ROW_SOURCE ? "Refine" : row == ROW_BAUD ? "Start" : row == ROW_FORMAT ? "Stop" : row == ROW_STOP ? "Points/decade" : "Amplitude";
+    if (S.proto == M_FFT && row >= ROW_BAUD && row <= ROW_STOP)       /* (the last two are the plot screen's) */
+        return row == ROW_BAUD ? "Scale" : row == ROW_FORMAT ? "Window" : "Average";
     if (row == ROW_FORMAT && S.proto >= P_COUNT)
         return "Option";
     return n[row < ROW_COUNT ? row : 0];
@@ -2504,10 +2740,17 @@ static int row_text(unsigned row, char *out)
         p = put_str(p, mode_name(S.proto));
         break;
     case ROW_SOURCE:
-        p = put_str(p, src_name(S.ch));
+        if (S.proto == M_BODE)                    /* more points where the curve bends (analyze.c "Refine"; needs strips) */
+            p = put_str(p, S.aopt & 4u ? "Auto" : "Off");
+        else
+            p = put_str(p, src_name(S.ch));
         break;
     case ROW_BAUD:
-        if (ana)
+        if (S.proto == M_FFT)
+            p = put_str(p, (S.aopt >> 2 & 3) == 1 ? "5dB/div" : (S.aopt >> 2 & 3) == 2 ? "20dB/div" : "10dB/div");
+        else if (S.proto == M_BODE)
+            p = ana_bode_ftext(p, bode_set_idx(0));
+        else if (ana)
             p = put_str(p, "-");
         else if (S.baud && S.baud < N_BAUDS)
             p = put_uint(p, BAUDS[S.baud]);
@@ -2515,12 +2758,22 @@ static int row_text(unsigned row, char *out)
             p = put_str(p, "Auto");
         break;
     case ROW_FORMAT:
-        if (ana)
+        if (S.proto == M_BODE)
+            p = ana_bode_ftext(p, bode_set_idx(1));
+        else if (ana)
             p = put_str(p, ana_opt(S.proto, S.aopt));
         else
             p = put_str(put_str(p, FMTS[S.fmt % 6]), S.fmt >= 6 ? " inv" : "");
         break;
     case ROW_STOP:
+        if (S.proto == M_BODE) {
+            p = put_str(p, ana_opt(M_BODE, S.aopt));
+            break;
+        }
+        if (S.proto == M_FFT) {
+            p = put_str(p, (S.aopt >> 4 & 3) == 1 ? "4" : (S.aopt >> 4 & 3) == 2 ? "16" : "Off");
+            break;
+        }
         if (S.filter == F_PID || S.filter == F_UID) {     /* "PID 0060" / "UID 8761" (last 4 digits) */
             unsigned v = S.filter == F_PID ? S.f_pid : (unsigned)S.f_uid[4] << 8 | S.f_uid[5];
             p = put_str(p, S.filter == F_PID ? "PID " : "UID ");
@@ -2531,7 +2784,10 @@ static int row_text(unsigned row, char *out)
         }
         break;
     case ROW_VIEW:
-        p = put_str(p, view_name(S.view));
+        if (S.proto == M_BODE)                    /* the generator's own amplitude */
+            p = ana_gen_ampl_text(p);
+        else
+            p = put_str(p, view_name(S.view));
         break;
     case ROW_PLACE:
         p = put_str(p, place[S.place < PLACE_COUNT ? S.place : 0]);
@@ -2569,22 +2825,50 @@ static void row_change(unsigned row, int dir)
         set_mode((int)((S.proto + (dir > 0 ? 1u : M_END - 1u)) % M_END));
         break;
     case ROW_SOURCE:
-        step(&S.ch, dir, SRC_COUNT);
+        if (S.proto == M_BODE) {
+            if (!S.hunt)
+                S.aopt ^= 4u;
+        } else {
+            step(&S.ch, dir, SRC_COUNT);
+        }
         break;
     case ROW_BAUD:
-        if (S.proto < P_COUNT)
+        if (S.proto == M_FFT)                     /* Scale: bits 2, 3 */
+            S.aopt = (uint8_t)((S.aopt & ~0x0Cu) | ((S.aopt >> 2 & 3u) + (dir > 0 ? 1u : 2u)) % 3u << 2);
+        else if (S.proto == M_BODE && !S.hunt)
+            bode_set_put(0, (bode_set_idx(0) + (dir > 0 ? 1u : BODE_FREQS - 1u)) % BODE_FREQS);
+        else if (S.proto < P_COUNT)
             step(&S.baud, dir, N_BAUDS);
         break;
     case ROW_FORMAT:
-        if (S.proto >= P_COUNT)
+        if (S.proto == M_BODE) {
+            if (!S.hunt)
+                bode_set_put(1, (bode_set_idx(1) + (dir > 0 ? 1u : BODE_FREQS - 1u)) % BODE_FREQS);
+        } else if (S.proto == M_FFT) {            /* Window: bits 0, 1 */
+            S.aopt = (uint8_t)((S.aopt & ~3u) | ((S.aopt & 3u) + (dir > 0 ? 1u : 2u)) % 3u);
+        } else if (S.proto >= P_COUNT) {
             step(&S.aopt, dir, (unsigned)ana_opts(S.proto));
-        else
+        } else {
             step(&S.fmt, dir, 12);
+        }
         break;
     case ROW_STOP:
-        step(&S.filter, dir, F_COUNT);
+        if (S.proto == M_BODE) {
+            if (!S.hunt)                          /* (bits 0, 1; bit 2 is Refine) */
+                S.aopt = (uint8_t)((S.aopt & ~3u) | ((S.aopt & 3u) + (dir > 0 ? 1u : 3u)) % 4u);
+        } else if (S.proto == M_FFT) {            /* Average: bits 4, 5 (the average starts again) */
+            S.aopt = (uint8_t)((S.aopt & ~0x30u) | ((S.aopt >> 4 & 3u) + (dir > 0 ? 1u : 2u)) % 3u << 4);
+            ana_reset(ANA);
+        } else {
+            step(&S.filter, dir, F_COUNT);
+        }
         break;
     case ROW_VIEW:
+        if (S.proto == M_BODE) {
+            if (!S.hunt)
+                ana_gen_ampl_step(dir);
+            break;
+        }
         step(&S.view, dir, VIEW_COUNT);
         S.page = S.pkt = S.sub = 0;
         break;
@@ -2640,6 +2924,10 @@ void decode_menu_key(int key)
     case 0:
         if (S.hunt) {                             /* Stop: cancel the hunt / logging */
             stop_or_clear();
+        } else if (S.proto == M_BODE) {           /* Bode runs on its screen (the sweep switches the generator on: asked there) */
+            if (FW_XY)
+                fw_xy_mode(0);
+            decode_plot_set(PLOT_BODE);
         } else if (fw_is_stopped() && !S.logging) {   /* decode the capture on screen */
             run_decode();
             plog_run();
@@ -2693,6 +2981,9 @@ void decode_menu_key(int key)
  * A held arrow is paced by arrow_step (scope_lists.c). */
 static __attribute__((noinline)) int our_key(int key)    /* 1 = dealt with; 2 = the stock handler, then sm_tick; 0 = the stock handler */
 {
+    int plot = plot_on() && !sm_shown(&S.menu) && !(FW_CONFIRM & 1);
+    if (plot && key >= 1 && key <= 4)             /* the plot's soft keys, also with one of its lists open (no stock bar handles them) */
+        return plot_key(key);
     if (bar_shown() && list_open()) {
         if (key >= KEY_UP && key <= KEY_RIGHT && !arrow_step(key))
             return 1;                             /* a held arrow between two steps */
@@ -2702,6 +2993,8 @@ static __attribute__((noinline)) int our_key(int key)    /* 1 = dealt with; 2 = 
             fw_redraw_wave();
             return 1;
         }
+    } else if (plot && plot_key(key)) {
+        return 1;
     } else if (sm_list_key(&S.menu, key)) {
         return 1;
     } else if (key >= KEY_UP && key <= KEY_RIGHT && lane_on()) {   /* the lane: select, zoom */
@@ -3541,7 +3834,10 @@ static __attribute__((noinline)) void sensor_report(void)
  * dmxtimes (len= b2b=), lowrate (DMX at 1 and 2 samples a bit), rows (:DEC? R), flash (:MEMory? F, step 49). A build before
  * this one answers C
  * with the report: no "# caps" line. */
-#define CAPS_HAS "strips,lane,plog,themes,sensors,scope,meter,hv,keypad,guard,glitch,dmxtimes,lowrate,rows,flash"
+/* (2026-12-13) "plot": the FFT and Bode screens; "bode": Mode = Bode (`:DECode PROTO BODE`), which is NOT in `modes=`:
+ * a program that offers every mode of that list with a Run beside it would start a sweep, and the sweep switches the
+ * generator's output on (over USB at once, without the screen's notice). */
+#define CAPS_HAS "strips,lane,plog,themes,sensors,scope,meter,hv,keypad,guard,glitch,dmxtimes,lowrate,rows,flash,plot,bode"
 static __attribute__((noinline)) void caps_report(void)
 {
     struct reply r;
@@ -3550,7 +3846,7 @@ static __attribute__((noinline)) void caps_report(void)
     reply_str("# caps build=" STR(BUILD_ID) " model=");
     *put_model(t) = 0;
     reply_str(t);
-    for (int m = 0; m < M_END; m++) {
+    for (int m = 0; m < M_BODE; m++) {            /* (without Bode: CAPS_HAS, above) */
         reply_str(m ? "," : " modes=");
         reply_str(mode_name(m));
     }
@@ -3678,15 +3974,22 @@ int scpi_decode(const char *arg)
             S.hunt = HUNT_REBOOT;
             break;
         }
-        if (fw_is_stopped() && !S.hunt && FW_MODE == 0) {
+        if (S.proto == M_BODE) {                  /* (Bode: RUN is the sweep, started from decode_task) */
+            if (!S.hunt && FW_MODE == 0)
+                bode_f[1] |= BODE_GO;
+        } else if (fw_is_stopped() && !S.hunt && FW_MODE == 0) {
             run_decode();
             plog_run();
             emit_uart();
         }
         break;
     case 'h':                                     /* HUNT (logs too with Log On) */
-        if (!S.hunt && FW_MODE == 0)
-            hunt_start();
+        if (!S.hunt && FW_MODE == 0) {
+            if (S.proto == M_BODE)
+                bode_f[1] |= BODE_GO;             /* (a Bode sweep starts from decode_task) */
+            else
+                hunt_start();
+        }
         break;
     case 'g': {                                   /* GRId <0..3>, else GEN DMX | RDM | INV | OFF */
         const char *w = word2(arg);
@@ -3724,10 +4027,17 @@ int scpi_decode(const char *arg)
         }
         break;
     }
-    case 'o': {                                   /* OPT <n> */
+    case 'o': {                                   /* OPT <n>; Bode: OPT <n> <start> <stop>, the frequencies' indexes (0 = 10 Hz .. 19 = 20 MHz) */
         const char *w = word2(arg);
         if (S.proto >= P_COUNT && *w >= '0' && *w <= '9')
-            S.aopt = (uint8_t)((*w - '0') % ana_opts(S.proto));
+            S.aopt = (uint8_t)(S.proto == M_BODE ? (*w - '0') & 7 : (*w - '0') % ana_opts(S.proto));      /* (Bode: + 4 = Refine) */
+        if (S.proto == M_BODE && !S.hunt)
+            for (int k = 0; k < 2; k++) {
+                w = word2(w);
+                int v = arg_num(&w, 2);
+                if (v >= 0 && v < BODE_FREQS)
+                    bode_set_put(k, (unsigned)v);
+            }
         break;
     }
     case 's':                                     /* SENsor ... (fw/sensor.c sen_command), else STOP */

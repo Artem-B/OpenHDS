@@ -339,6 +339,15 @@ class BodeSweep(QtCore.QObject):
         if mode != instmode.OSC:
             return self._end(f"The scope is in {instmode.name(mode)} mode: the sweep needs oscilloscope mode (the "
                              f"switch is at the top of the page). Nothing was changed.")
+        own = self.before.get(":DECode")                    # the scope's own Bode sweep (its plot screen, firmware from 29930842):
+        if isinstance(own, str):                            # it steps the generator and the time base itself
+            try:
+                report = parsers.parse_decode_report(own)
+            except (ScopeLinkError, ValueError, TypeError):
+                report = None
+            if report is not None and report.proto == "Bode" and report.hunting:
+                return self._end("The scope is running a Bode sweep of its own (its Bode screen): stop it there, or wait "
+                                 "for it to end, then start this one. Nothing was changed.")
         try:
             wave = gp.parse_reply(gp.WAVE, self.before.get(gp.WAVE))
             state = {key: gp.parse_reply(path, self.before.get(path))

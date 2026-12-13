@@ -86,5 +86,8 @@ int  arrow_step(int key);
  * slot R4 (analyze.c): the name of the one that is the Decode mode, or 0 if R4 is the stock
  * firmware's. */
 const char *decode_r4_owner(void);
+/* decode_ui.c: the plot screen in place of the scope screen: 0 = off, 1 = FFT, 2 = Bode */
+int  decode_plot(void);
+void decode_plot_set(int m);
 
 #endif

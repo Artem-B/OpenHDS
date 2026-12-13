@@ -42,7 +42,7 @@ Press **Save**, then the top row **Decode menu**. The four soft keys are:
 
 | Row | Choices | Meaning |
 |---|---|---|
-| **Mode** | DMX, UART, LIN, I2C, SPI, CAN, WS2812, IR, Modbus; then Meas, Math, FFT, Mask, Pulse | The protocol, or one of the analysis modes |
+| **Mode** | DMX, UART, LIN, I2C, SPI, CAN, WS2812, IR, Modbus; then Meas, Math, FFT, Mask, Pulse, Bode | The protocol, or one of the analysis modes. FFT and Bode have screens of their own ([below](#the-plot-screens-fft-and-bode)) |
 | **Source** | CH1, CH2, CH1-CH2 | What to decode. CH1-CH2 is for RS-485 with Data+ on CH1 and Data- on CH2, both DC coupled |
 | **Baud** | Auto, 9600 to 1,000,000 | Auto measures the bit time from the capture (more below) |
 | **Format** | 8N1, 8N2, 8E1, 8O1, 7E1, 7O1, each also inverted | Data bits, parity, stop bits. "inv" is for a signal that idles low |
@@ -209,11 +209,140 @@ Details shows the rest. Math and FFT draw their result as the reference trace R4
 
 | Mode | Option | What it shows |
 |---|---|---|
-| **Meas** | | Frequency, period, duty cycle and pulse width; rise and fall time, overshoot and preshoot; the other channel's frequency, duty cycle and its delay against this one (when that channel is on); after several runs, the lowest and highest frequency and rise time seen |
+| **Meas** | | Frequency, period, duty cycle and pulse width; rise and fall time, overshoot and preshoot; the other channel's frequency, duty cycle and its delay against this one (when that channel is on); the gain and phase of CH2 against CH1 (below); after several runs, the lowest and highest frequency and rise time seen |
 | **Math** | 1-2, 1+2, Avg, Env | CH1 minus CH2 or CH1 plus CH2 (in CH1's V/div, around CH1's zero), the average of the captures, or their envelope |
 | **FFT** | Hann, Rect, Blackman | The spectrum from 0 Hz to half the sample rate, 10 dB a division, 0 dB at the top; the strongest peak, the distortion (THD) and the five strongest peaks |
+| **Bode** | 5, 10, 20, 50 a decade | Gain and phase of CH2 against CH1 over frequency, swept with the scope's generator, on [its own screen](#the-plot-screens-fft-and-bode) |
 | **Mask** | Tol 2, 4, 8, 16 | Each capture against the good example taken with Learn, with that tolerance in ADC codes; the captures that passed and failed, and where the last one failed |
 | **Pulse** | Any, Short, Long, Runt | Finds pulses unlike the ones Learn saw: too short, too long, or not reaching the full level (a runt) |
+
+## The plot screens: FFT and Bode
+
+*New, and so far tried on one HDS2202S with a plain wire as the circuit and in the emulator with computed circuits. A
+real filter has not been measured yet: read the numbers with that in mind and tell us what you see.*
+
+Two results are easier to read as a plot than as a trace over the scope picture: a spectrum, and a circuit's gain and
+phase over frequency. Each has a screen of its own that takes the place of the scope screen, as XY mode does.
+
+**Open one:** **Hori**, the row **XY / FFT / Bode**, left or right: Off, XY, FFT, Bode. (A model without a generator
+has no Bode: its row reads XY / FFT.) **Back** returns to the scope screen. Choosing a screen also sets the decoder's
+Mode to FFT or Bode.
+
+![The Horizontal list with the row XY / FFT / Bode set to Bode, the plot behind it](img/plot_row.png)
+
+The scope's header stays at the top. Under the plot the four soft keys are the screen's own:
+
+| Key | What it does |
+|---|---|
+| **Run** / **Stop** | Bode: one sweep. FFT: the spectrum of every capture until Stop |
+| **Marker** | A line on the plot; the line under the plot gives its numbers. Left and right move it |
+| **Details** | The result as a list: every point of a sweep, or the spectrum's five peaks |
+| **Settings** | The screen's settings, as a list over the plot |
+
+The other keys open their lists over the plot as usual.
+
+### The FFT screen
+
+![The FFT screen: a spectrum with its peaks numbered, the frequency along the bottom, dB at the left](img/plot_fft.png)
+
+*(From the emulator, fed a sine with 2 % second and 5 % third harmonic.)*
+
+- Along the bottom: 0 Hz to half the sample rate. The time base sets the sample rate, so a slower time base spreads
+  low frequencies over more of the plot.
+- At the left: dB, 0 dB at the top. 0 dB is a sine of 4 divisions amplitude on the scope screen.
+- The numbers 1, 2, 3 mark the strongest peaks, where they stand clear of the noise. Details gives their frequencies
+  to four digits; the plot itself has 131 columns, so the marker moves in steps of that size.
+- Under the plot: the strongest peak and the distortion (`peak 12.35kHz -1.9dB  THD 5.4%`), or the marker
+  (`M 16.2kHz -52.0dB`). The marker starts on the highest column.
+- **Run** does not wait for a trigger: a spectrum needs no trigger point, so the scope forces one when none comes.
+
+**Settings:** **Source** (CH1, CH2 or CH1-CH2), **Scale** (10, 5 or 20 dB a division), **Window** (Hann, Rect,
+Blackman) and **Average** (Off, 4, 16: a running average over that many captures, which calms the noise floor; it
+averages the dB values, so the floor reads a couple of dB lower than its true power).
+
+![The FFT's settings over the plot](img/plot_fft_settings.png)
+
+With Mode = FFT on the scope screen (the Decode menu, without this screen) the spectrum is drawn as the reference
+trace R4, as before.
+
+### The Bode screen
+
+A Bode plot shows what a circuit does to a sine at each frequency: how much smaller or larger it comes out (gain, in
+dB) and how far behind or ahead (phase, in degrees). An RC low-pass, for one, passes low frequencies unchanged and
+reads -3 dB and -45 degrees at its corner frequency. The scope sweeps its own generator and measures both.
+
+**Wiring.** Gen Out to the circuit's input and to CH1. The circuit's output to CH2. Both channels on, and each
+channel's probe setting right for what is plugged in: a plain wire on a channel set to 10X reads 20 dB too high.
+
+**Run.** The first Run after the screen was opened says what is about to happen and switches nothing:
+
+![The Bode screen with the notice: The generator output goes ON, Sine 1.00Vpp, Run again to start](img/plot_bode_ask.png)
+
+Run again starts the sweep; any other key takes the notice off. Later sweeps from the same screen start at once.
+The sweep makes the generator a sine, switches its output on, and at the end puts back what it found: the waveform,
+and the output off again if it was off. It sets the frequency for every point, picks the time base that puts 8 to
+20 periods in the record and a V/div that fits each channel, takes one shot and fits a sine of that frequency to
+both channels. At the end the time base, both V/div and the sweep mode are as they were.
+
+![A sweep of a low-pass with the marker on its corner](img/plot_bode_marker.png)
+
+*(From the emulator: a computed RC low-pass with its corner at 1.59 kHz.)*
+
+- Gain in CH1's colour against the dB scale at the left, 10 dB a division. The scale moves up when the gain is over
+  its top. Phase in CH2's colour against the degree scale at the right, 45 degrees a division.
+- Along the bottom: the sweep's frequencies on a log scale.
+- Under the plot while it sweeps: the point just taken (`Bode 18/41 5.012kHz -10.4dB -72.3deg`). At the end: the
+  corner (`Bode 41/41  -3dB 1.585kHz -44.9deg`: where the gain is 3 dB under its highest point), or the gain's range
+  when there is no corner (`Bode 41/41  20.0..20.2dB`).
+
+**Settings:**
+
+| Row | Values | |
+|---|---|---|
+| **Refine** | Off, Auto | More points where the curve bends (below) |
+| **Start**, **Stop** | 10 Hz to 20 MHz in 1-2-5 steps | 100 Hz and 1 MHz at first |
+| **Points/decade** | 5, 10, 20, 50 | With Screen memory = Strips a sweep holds up to 251 points, without it 58: a sweep that would have more takes fewer a decade |
+| **Amplitude** | 20 mV to 5 V in 1-2-5 steps | The generator's own amplitude setting |
+
+![The Bode screen's settings](img/plot_bode_settings.png)
+
+**Looking closer.** Three ways, for a part of the curve that is not smooth:
+
+- **Zoom to the marker.** With the marker on, the **up** arrow sweeps the decade around it with 51 points. **Down**
+  sweeps Start to Stop again. The marker's line says so: `Up:zoom`, and `Dn:all` on a zoomed sweep.
+- **Two markers.** Marker steps through: off, M, a pair with A active, the pair with B active, off. Left and right
+  move the active one. With the pair set, **up** sweeps from A to B at 50 points a decade.
+
+  ![The pair of markers A and B on a sweep](img/plot_bode_pair.png)
+  ![The sweep between A and B](img/plot_bode_zoomed.png)
+
+- **Refine = Auto.** After the sweep the scope puts a point between every two neighbours whose gain differs by more
+  than 3 dB or whose phase by more than 20 degrees, and on both sides of a peak or a notch, and repeats that up to
+  five times, down to a 200th of a decade or 251 points. The line reads `refining` meanwhile. It needs Screen
+  memory = Strips. It can only refine what the first pass hints at: a peak so narrow that no point of the sweep
+  shows it stays unseen, and a higher Points/decade is the answer to that.
+
+  ![A sharp resonance swept at 10 points a decade: it reads -17 dB](img/plot_bode_peak_plain.png)
+  ![The same with Refine: 72 points, the peak at 0 dB](img/plot_bode_peak_refined.png)
+
+  *(From the emulator: a computed band-pass with Q = 30 at 22.4 kHz, whose peak is 0 dB.)*
+
+**What the marks mean.** `low` behind a point: the output's sine was under 2 ADC codes even at the smallest V/div;
+the numbers are rough. `no output`: nothing of that frequency on CH2. `--`: the scope cannot sample that frequency
+fast enough. "No signal on CH1: connect Gen Out to CH1": the sweep ends, since there is nothing to compare with.
+"The sweep's points are gone: Run again": a sweep with more than 58 points lives in memory that Screen memory =
+Strips frees, and that was given up (Strips switched off, or another mode).
+
+**Limits.**
+
+- About 40 dB under the input before a point is `low` (8-bit sampling), more with a larger amplitude.
+- A point takes about half a second, longer under 100 Hz: 41 points take about 30 s, 201 about three minutes.
+- With no trigger on the signal the scope forces one: the measurement needs no trigger point.
+- CH1 and CH2 share their ground: no floating measurements.
+- While a sweep runs, a change of Mode or of the screen only stops it; press again for the change.
+- Over USB: `:DECode PROTO BODE`, `:DECode OPT <n> <start> <stop>` (n: 0 to 3 = 5, 10, 20, 50 a decade, plus 4 for
+  Refine; start and stop: 0 = 10 Hz to 19 = 20 MHz in 1-2-5 steps), `:DECode RUN` (it starts at once: no notice),
+  `:DECode?` for the lines.
 
 **Marks in Meas.** Some values come with a mark that says how far to trust them:
 
@@ -222,6 +351,21 @@ Details shows the rest. Math and FFT draw their result as the reference trace R4
 | `~` | the frequency and the duty cycle | The capture holds fewer than two whole periods, so the value comes from one period or less. Use a slower time base |
 | `>` | the overshoot or the preshoot | The signal reached the top (or bottom) of the ADC's range, so the real peak was higher than the captured one. Use a larger V/div |
 | `<` | the rise or the fall time | The edge is faster than one sample; the value shown is the sample time, a bound |
+
+**Gain and phase in Meas** (`CH2/CH1 -3.0dB -45.0deg at 1.592kHz`, in Details; with both channels on). For a
+sine through a circuit: CH1 on the circuit's input, CH2 on its output. The line says how much smaller or larger the
+output is than the input (0 dB = the same, -3 dB = 0.71 of it, -20 dB = a tenth) and how far it is behind (negative)
+or ahead (positive) in degrees, at the signal's frequency. An RC low-pass reads -3.0 dB and -45 degrees at its corner
+frequency. Step the generator through a few frequencies and these readings are the points of a Bode plot.
+
+- The scope fits a sine of the measured frequency to both channels over the whole periods of the capture, so noise
+  and an offset do not count, and an output of well under one division still reads. Each channel's V/div is taken in.
+- `low` behind the line: the output's sine is under 2 ADC codes; the numbers are rough. Use a smaller V/div on CH2.
+- `clip`: a channel reaches the top or bottom of the ADC's range; the gain is wrong. Use a larger V/div.
+- `no output`: nothing of that frequency on CH2.
+- It is always CH2 against CH1, whichever channel is decoded. The signal should be a sine: for a square wave the
+  line gives the gain and phase of its fundamental.
+- Checked on computed sines and in the emulator; not yet on a real circuit.
 
 **The FFT's numbers.** 0 dB is a sine of 4 divisions amplitude. The FFT has 1024 points; a peak's frequency is
 placed between the bins from the three bins at its top, so it is finer than the bin width (the sample rate /

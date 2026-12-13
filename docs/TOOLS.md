@@ -48,7 +48,7 @@ the first lines, for its options. Run them from the project folder.
 |---|---|
 | `tools/emu_screen.py` | Boots an image, presses keys, sends commands, writes the screen as a PNG |
 | `tools/emu/` | The emulator itself: the machine, the hardware stand-ins, the picture |
-| `tools/emu/tests/` | Its tests, and step-for-step comparisons of one build against another |
+| `tools/emu/tests/` | Its tests, and step-for-step comparisons of one build against another. `stack_plot_screens.py` measures the stack's real peak, stock routines included, through the plot screens (it needs the build folders it names); `bode_screen_shots.py`, `fft_screen_shots.py`, `bode_shots.py` and `gain_shots.py` run the Bode sweep, the FFT screen and Meas's gain line on made-up circuits and write pictures |
 
 Needs the stock file, `unicorn` and `pillow`. See [tools/emu/README.md](../tools/emu/README.md).
 

@@ -90,11 +90,11 @@ untaken for 100 ms, or takes more than 2 s for the whole transfer, gets no more 
 | `:DECode HUNT` | Starts a hunt: capture, decode, check, again, until a packet matches the filter (scope mode) | every release |
 | `:DECode STOP` | Stops a hunt. With none running it takes the result text off the screen | every release |
 | `:DECode CH1`, `CH2`, `DIFF` | What to decode: a channel, or CH1 minus CH2 (RS-485: Data+ on CH1, Data- on CH2, both DC coupled). The same as `:MEMory CH1` / `CH2` / `DIFF` | every release |
-| `:DECode PROTO <mode>` | The mode: `DMX`, `UART`, `LIN`, `I2C`, `SPI`, `CAN`, `WS2812`, `IR`, `Modbus` (since 29355032), `Meas`, `Math`, `FFT`, `Mask`, `Pulse`. The first three letters count | every release |
+| `:DECode PROTO <mode>` | The mode: `DMX`, `UART`, `LIN`, `I2C`, `SPI`, `CAN`, `WS2812`, `IR`, `Modbus` (since 29355032), `Meas`, `Math`, `FFT`, `Mask`, `Pulse`, `Bode` (since 29930842; not in the caps' `modes=`: below). The first three letters count | every release |
 | `:DECode BAUD <rate>`, `BAUD AUTO` | 9600, 19200, 38400, 57600, 115200, 125000, 250000, 500000 or 1000000; any other value is Auto (the bit time measured from the capture) | every release |
 | `:DECode FORMAT <f>` | `8N1`, `8N2`, `8E1`, `8O1`, `7E1`, `7O1`; with `I` behind it (`8N1I`) for a line that idles low | every release |
 | `:DECode FILTER <name>` | What a hunt stops on: `Any`, `RDM`, `Resp`, `NACK`, `Error`, `PID`, `UID`, `DMX`, `Disc` (the first three letters count) | every release |
-| `:DECode OPT <n>` | The option of an analysis mode, one digit: Math 0 = CH1 - CH2, 1 = CH1 + CH2, 2 = average, 3 = envelope; FFT 0 = Hann, 1 = rectangle, 2 = Blackman (since 29347535); Mask: the tolerance, 0 to 3 = 2, 4, 8, 16 codes; Pulse 0 to 3 = any, short, long, runt. Taken modulo the mode's number of options; nothing outside an analysis mode | every release |
+| `:DECode OPT <n>` | The option of an analysis mode, one digit: Math 0 = CH1 - CH2, 1 = CH1 + CH2, 2 = average, 3 = envelope; FFT 0 = Hann, 1 = rectangle, 2 = Blackman (since 29347535); Mask: the tolerance, 0 to 3 = 2, 4, 8, 16 codes; Pulse 0 to 3 = any, short, long, runt. Taken modulo the mode's number of options; nothing outside an analysis mode. Bode (since 29930842): `OPT <n> <start> <stop>`, n = 0 to 3 for 5, 10, 20, 50 points a decade, plus 4 for Refine; start and stop are frequency indexes, 0 = 10 Hz to 19 = 20 MHz in 1-2-5 steps. `OPT <n>` on the FFT sets the window and puts the plot screen's Scale and Average back to 10 dB and Off | every release |
 | `:DECode LEARN` | Mask: takes the stopped capture as the good example; Pulse: takes its limits from it | every release |
 | `:DECode LOG ON`, `LOG OFF` | Log to file. With it on, a hunt does not stop at a match: it goes on and appends what it decodes to `DECODE.TXT` on the scope's drive, until `STOP` (a line per packet: `t=<s since power-on> `, since 29372294 with Strips `trig=<time> `, then the packet's text). In multimeter mode the same switch is the meter's Log to file (`DMM.TXT`) | every release |
 | `:DECode LOG CLEAR` | Empties the packet log (the list on the scope, and `:DECode? L`) | every release |
@@ -264,6 +264,8 @@ the letters `:DECode?` answers. `has` names what the build can do; ask for a nam
 | Name | What it is |
 |---|---|
 | `strips` | Screen memory = Strips (`:DECode X 1`) |
+| `plot` | The FFT and Bode plot screens (chosen on the scope: the Horizontal list's row XY / FFT / Bode) |
+| `bode` | Mode = Bode: `PROTO BODE`, then `RUN` sweeps the scope's generator and `:DECode?` lists the points. **`RUN` switches the generator's output on at once** (a sine at the generator's amplitude; waveform and output are put back at the end), without the notice the scope's own screen shows first. That is why Bode is not in `modes=`: a program that offers every listed mode must not start a sweep by accident |
 | `lane` | The Lane view |
 | `plog` | The packet log (`:DECode? L`) |
 | `themes` | 16 themes, 8 of them own slots (`THEme`, `:DECode? T`) |

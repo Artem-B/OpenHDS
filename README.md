@@ -5,6 +5,8 @@ better multimeter, menus as easy lists, colour themes, and a desktop app for Win
 
 - **Decode nine protocols on the scope**: DMX512 with RDM, UART / RS-485, LIN, I2C, SPI, CAN, WS2812, NEC infrared
   and Modbus RTU, with a packet hunt that keeps capturing until it finds the packet you are after.
+- **A spectrum and a Bode plot on the scope**, each on a screen of its own: an FFT with numbered peaks and a marker,
+  and gain and phase over frequency swept with the scope's own generator (S models).
 - **A multimeter you can work with**: a large reading with min / avg / max, a trend and a log, thermocouples, RTDs,
   current clamps and 4-20 mA loops in their own units, a limit alarm and a high-voltage warning.
 - **Easier to use**: the stock menus as lists, numbers typed on an on-screen keypad, eight colour themes and room
@@ -62,6 +64,9 @@ More in the short [disclaimer](#disclaimer).
 - **Analysis modes**: measurements over the whole record (marked where a value cannot be trusted), math, FFT (Hann,
   rectangle or Blackman; THD and the five strongest peaks), a mask test, and a pulse test that finds pulses that
   are too short, too long, or runts.
+- **Plot screens** in place of the scope screen, chosen where XY mode is: the FFT's spectrum, and a Bode plot (gain
+  and phase of CH2 against CH1 over frequency, on models with a generator) with markers, a zoom to a marker or
+  between two, and extra points where the curve bends ([DECODING.md](docs/DECODING.md#the-plot-screens-fft-and-bode)).
 - **List menus** in place of the bar along the bottom, for the trigger, channel, time base and system menus.
   In multimeter mode the System key opens the system list over the new meter screen. A list's keys go to it
   alone, a quick tap while the scope is busy still counts, and with Screen memory = Strips a held arrow moves

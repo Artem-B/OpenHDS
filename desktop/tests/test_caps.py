@@ -244,10 +244,11 @@ class Features(unittest.TestCase):
     def test_the_names_and_the_builds_that_brought_them(self):
         from scopeapp import meterread, scopelog, scopethemes
         from scopelink import sensors
-        from scopelink.sim import STRIPS_BUILD
+        from scopelink.sim import PLOT_BUILD, STRIPS_BUILD
         self.assertEqual(self.f.SINCE, {"strips": STRIPS_BUILD, "meter": meterread.COMBINED_BUILD, "plog": scopelog.LOG_BUILD,
                                         "themes": scopethemes.THEME_BUILD, "sensors": sensors.SENSOR_BUILD,
-                                        "scope": sensors.SCOPE_BUILD, "rows": CAPS_BUILD, "flash": table.FLASH_BUILD})
+                                        "scope": sensors.SCOPE_BUILD, "rows": CAPS_BUILD, "flash": table.FLASH_BUILD,
+                                        "plot": PLOT_BUILD, "bode": PLOT_BUILD})
 
     def test_by_the_scopes_own_words(self):
         caps = caps_with("plog", "rows")

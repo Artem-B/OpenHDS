@@ -30,8 +30,17 @@ static uint16_t gen_tab[8192];
 static unsigned gen_n, ref_n, ref_c0, ref_c1, reg75;
 static uint8_t ref_hi[301], ref_lo[301];
 static uint32_t dds_inc;
+static uint32_t dds48_lo;                                /* (Bode) the whole 48-bit word, and the columns of each reference slot */
+static uint16_t dds48_hi;
+static int ref_slot;
+static int8_t bode_ref[4][301];
 static void fake_write(int reg, int v)
 {
+    if (reg == 0x80) dds48_lo = (dds48_lo & ~0xFFFFu) | (uint16_t)v;
+    if (reg == 0x81) dds48_lo = (dds48_lo & 0xFFFFu) | (uint32_t)(uint16_t)v << 16;
+    if (reg == 0x82) dds48_hi = (uint16_t)v;
+    if (reg == 0x72) ref_slot = v & 3;
+    if (reg == 0x74 && ref_n >= 1 && ref_n < 301) bode_ref[ref_slot][ref_n - 1] = (int8_t)(v >> 8);
     switch (reg) {
     case 0x83: gen_n = 0; break;
     case 0x84: if (gen_n < 8192) gen_tab[gen_n++] = (uint16_t)v; break;
@@ -63,10 +72,96 @@ static uint32_t ref_valid[4];
 #define fw_gen_program     fake_nop
 #define FW_GEN_TABLE_OK    (gen_table_ok)
 
+/* (Bode) the scope the sweep drives: time base and V/div by steps, the millisecond tick, the forced trigger.
+ * The fake's time bases run 5 ns .. 1000 s in 1-2-5 steps, index 0 the fastest; fw_tb_step(+1) goes slower.
+ * V/div 10 mV .. 10 V in 1-2-5 steps; fw_ch_vdiv_step(ch, +1, 1) goes to the smaller V/div (as scope_lists.c's row
+ * shows: right = -1 = larger). */
+static uint8_t tb_idx = 18, vd_idx[2] = {6, 6};
+static char tb_names[37][8];
+static uint32_t fake_ms;
+static unsigned gen_programs, tb_steps, vd_steps, forces;
+static const double VD[10] = {0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10};
+static double tb_sec(int i) { static const double m[3] = {5, 10, 20}; return m[i % 3] * pow(10, i / 3) * 1e-9; }
+static void vd_put(int ch)
+{
+    double v = VD[vd_idx[ch]];
+    memcpy(ch_vdiv[ch], &v, 8);
+}
+static void fake_tb_step(int d)
+{
+    int i = tb_idx + (d > 0 ? 1 : -1);
+    tb_steps++;
+    if (i >= 0 && i < 37)
+        tb_idx = (uint8_t)i;
+}
+static void fake_vdiv_step(int ch, int d, int one)
+{
+    int i = vd_idx[ch & 1] - (d > 0 ? 1 : -1);
+    vd_steps++;
+    if (i >= 0 && i < 10)
+        vd_idx[ch & 1] = (uint8_t)i;
+    vd_put(ch & 1);
+}
+static void fake_vdiv_done(int ch) {}
+static int fake_force(int x) { forces++; return 1; }
+static void fake_gen_program(void) { gen_programs++; }
+static int has_gen = 1;
+static int fake_has_gen(void) { return has_gen; }
+#define FW_TB_IDX          (tb_idx)
+#define FW_TB_TEXT(i)      ((const char *)tb_names[(i) < 37 ? (i) : 0])
+#define FW_MS              (fake_ms)
+#define fw_tb_step         fake_tb_step
+#define fw_ch_vdiv_step    fake_vdiv_step
+#define fw_ch_vdiv_done    fake_vdiv_done
+#define fw_trig_force      fake_force
+#define fw_has_generator   fake_has_gen
+#define fw_popup_clear     fake_nop
+static uint8_t gen_wave;
+static int32_t gen_ampl = 1000;
+static uint32_t gen_on;
+static char gen_outs[64];
+static int fake_gen_out(const char *s) { gen_on = s[1] == 'N'; strcat(gen_outs, s); strcat(gen_outs, " "); return 3; }
+static void fake_gen_clamp(void) { if (gen_ampl > 5000) gen_ampl = 5000; if (gen_ampl < 20) gen_ampl = 20; }
+#define FW_GEN_WAVE        (gen_wave)
+#define FW_GEN_AMPL        (gen_ampl)
+#define FW_GEN_ON          (gen_on)
+#define fw_gen_out         fake_gen_out
+#define fw_gen_clamp       fake_gen_clamp
+/* (the Bode plot screen) what it draws: the texts with their places, and the fills */
+static char pl_texts[64][40];
+static int pl_tx[64], pl_ty[64], pl_tcol[64], pl_n, pl_fills;
+static unsigned char pl_fb[240][320];
+static void fake_text(int x, int y, const char *s, int font, int col, int bg, void *fb)
+{
+    if (pl_n < 64) {
+        snprintf(pl_texts[pl_n], 40, "%s", s);
+        pl_tx[pl_n] = x; pl_ty[pl_n] = y; pl_tcol[pl_n] = col; pl_n++;
+    }
+}
+static unsigned fake_text_w(const char *s, int font) { return 6u * (unsigned)strlen(s); }
+#define fw_draw_text       fake_text
+#define fw_text_width      fake_text_w
+#undef fw_gen_program
+#define fw_gen_program     fake_gen_program
+
 #include "../analyze.c"
 #include "packets.h"
 
 static int8_t sig[2][8000];
+
+/* (Bode) the area strips free: there (fa_on) or not; a new generation when it is "lost" */
+static uint8_t fa_mem[FA_BYTES], fa_gen_v = 1;
+static int fa_on;
+uint8_t *fa_claim(uint8_t *gen) { *gen = fa_gen_v; return fa_on ? fa_mem : 0; }
+
+void menu_fill(uint8_t *fb, int x, int y, int w, int h, unsigned colour)
+{
+    pl_fills++;
+    for (int yy = y; yy < y + h; yy++)
+        for (int xx = x; xx < x + w; xx++)
+            if (xx >= 0 && xx < 320 && yy >= 0 && yy < 240)
+                pl_fb[yy][xx] = (unsigned char)colour;
+}
 
 uint32_t fifo_read(int ch, uint32_t n, feed_fn feed, void *ctx)
 {
@@ -148,6 +243,19 @@ static void test_meas(void)
     ana_run(a, M_MEAS, 0, 0, 8000, 1000000);
     CHECK(fabsf(a->delay + 30) < 1.0f, "negative delay %f", a->delay);
     CHECK(a->runs == 2 && a->st[0].lo > 999 && a->st[0].hi < 1001, "stats");
+    /* CH2's first edge more than half a period before CH1's: still the nearest edge, +150 (it was -850) */
+    for (int i = 0; i < 8000; i++) {
+        sig[0][i] = trap(i - 900, 1000, 300, 8, -50, 50, 0);
+        sig[1][i] = trap(i - 50, 1000, 300, 8, -40, 60, 0);
+    }
+    ana_reset(a);
+    ana_run(a, M_MEAS, 0, 0, 8000, 1000000);
+    CHECK(fabsf(a->delay - 150) < 1.0f, "delay past half a period back: %f", a->delay);
+    ana_reset(a);
+    for (int i = 0; i < 8000; i++)
+        sig[1][i] = trap(i - 150, 1000, 300, 8, -40, 60, 0), sig[0][i] = trap(i - 100, 1000, 300, 8, -50, 50, 0.1);
+    ana_run(a, M_MEAS, 0, 0, 8000, 1000000);
+    ana_run(a, M_MEAS, 0, 0, 8000, 1000000);
     /* flat */
     memset(sig[0], 5, sizeof sig[0]);
     ana_run(a, M_MEAS, 0, 0, 8000, 1000000);
@@ -284,7 +392,7 @@ static void test_pulse(void)
     CHECK(!strcmp(ana_name(M_PULSE), "Pulse") && ana_opts(M_PULSE) == 4, "name %s, %d options", ana_name(M_PULSE), ana_opts(M_PULSE));
     CHECK(!strcmp(ana_opt(M_PULSE, 0), "Any") && !strcmp(ana_opt(M_PULSE, 1), "Short") && !strcmp(ana_opt(M_PULSE, 2), "Long") &&
           !strcmp(ana_opt(M_PULSE, 3), "Runt"), "option names");
-    CHECK(M_PULSE == M_MASK + 1 && M_END == M_PULSE + 1, "Pulse is the last mode: the others keep their numbers");
+    CHECK(M_PULSE == M_MASK + 1 && M_BODE == M_PULSE + 1 && M_END == M_BODE + 1, "Bode (2026-12-12) came after Pulse: the others keep their numbers");
 
     /* before Learn: nothing stops, and the line says what to do */
     pulses(100, 1000, 300);
@@ -547,6 +655,442 @@ static void test_trig(void)
     CHECK(ana_trig_index(8000, 1000000000, "1000s", -2000000000) == ANA_NO_TRIG, "an index past 2^31 was given");
 }
 
+/* (Bode step 1) Meas: the gain and phase of CH2 against CH1 at the signal's frequency, by a sine fit over whole
+ * periods. sine pair: CH1 amplitude a1, CH2 amplitude a2 and phase ph degrees (negative = CH2 lags), period P samples */
+static void sine_pair(double P, double a1, double a2, double ph, double dc2, double nz)
+{
+    for (int i = 0; i < 8000; i++) {
+        double w = 2 * M_PI * i / P;
+        double x = a1 * sin(w) + nz * noise(), y = dc2 + a2 * sin(w + ph * M_PI / 180) + nz * noise();
+        sig[0][i] = (int8_t)lrint(x > 127 ? 127 : x < -128 ? -128 : x);
+        sig[1][i] = (int8_t)lrint(y > 127 ? 127 : y < -128 ? -128 : y);
+    }
+}
+
+static void gain_case(const char *what, double P, double a1, double a2, double ph, double dc2, double nz, uint32_t v1, uint32_t v2,
+                      double want_db, double want_ph, double tol_db, double tol_ph, int want_flag)
+{
+    static uint32_t st[ANA_STATE_SIZE / 4];
+    ana_t *a = (ana_t *)st;
+    char line[PKT_LINE];
+    ch_vdiv[0][1] = v1;
+    ch_vdiv[1][1] = v2;
+    sine_pair(P, a1, a2, ph, dc2, nz);
+    ana_reset(a);
+    ana_run(a, M_MEAS, 0, 0, 8000, 1000000);
+    int has = ana_line(a, M_MEAS, 0, 0, 4, line);
+    printf("  | %-28s %s\n", what, has ? line : "(no line)");
+    CHECK(has, "%s: no gain line", what);
+    CHECK(a->gflag == want_flag, "%s: flag %d, wanted %d", what, a->gflag, want_flag);
+    CHECK(fabs(a->gain_db - want_db) < tol_db, "%s: gain %f dB, wanted %f", what, a->gain_db, want_db);
+    double d = fmod(a->phase - want_ph + 540.0, 360.0) - 180.0;
+    CHECK(fabs(d) < tol_ph, "%s: phase %f deg, wanted %f", what, a->phase, want_ph);
+    ch_vdiv[0][1] = ch_vdiv[1][1] = 0x3FF00000u;
+}
+
+static void test_gain(void)
+{
+    const uint32_t V1 = 0x3FF00000u, V01 = 0x3FB99999u;      /* 1.0 and (nearly) 0.1 V/div as the high word of a double */
+    gain_case("the corner: -3.01 dB -45", 628.0, 100, 70.71, -45, 0, 1, V1, V1, -3.0103, -45, 0.1, 0.5, 0);
+    gain_case("unity, in phase", 1000.0, 80, 80, 0, 0, 1, V1, V1, 0, 0, 0.1, 0.5, 0);
+    gain_case("-20 dB, -84.3 deg, with DC", 100.0, 100, 10, -84.3, 30, 1, V1, V1, -20, -84.3, 0.3, 1.5, 0);
+    gain_case("CH2 leads by 90", 250.0, 60, 60, 90, 0, 1, V1, V1, 0, 90, 0.1, 0.5, 0);
+    gain_case("+-180", 400.0, 60, 30, 180, 0, 1, V1, V1, -6.0206, 180, 0.1, 0.5, 0);
+    gain_case("a period between samples", 37.3, 90, 45, -120, 0, 1, V1, V1, -6.0206, -120, 0.1, 0.5, 0);
+    gain_case("few periods (2.6)", 3000.0, 100, 50, -30, 0, 1, V1, V1, -6.0206, -30, 0.2, 1.0, 0);
+    gain_case("CH2 at 0.1 V/div: -20 dB more", 500.0, 100, 100, 0, 0, 1, V1, V01, -20, 0, 0.1, 0.5, 0);
+    gain_case("CH2 lost in the noise: low", 500.0, 100, 0.8, -60, 0, 1, V1, V1, -41.9, -60, 6, 60, 1);
+    gain_case("CH1 clipped: clip", 500.0, 200, 50, -10, 0, 1, V1, V1, 0, -10, 99, 5, 2);
+    /* no second channel, and a pair: no line */
+    static uint32_t st[ANA_STATE_SIZE / 4];
+    ana_t *a = (ana_t *)st;
+    char line[PKT_LINE];
+    sine_pair(500.0, 100, 50, -30, 0, 1);
+    ch_on[1] = 0;
+    ana_reset(a);
+    ana_run(a, M_MEAS, 0, 0, 8000, 1000000);
+    CHECK(!ana_line(a, M_MEAS, 0, 0, 4, line), "a gain line with CH2 off");
+    ch_on[1] = 1;
+    /* decoded on CH2: still CH2 against CH1 */
+    ana_reset(a);
+    ana_run(a, M_MEAS, 0, 1, 8000, 1000000);
+    CHECK(ana_line(a, M_MEAS, 0, 1, 4, line) && fabs(a->gain_db + 6.0206) < 0.1 && fabs(a->phase + 30) < 0.5,
+          "decode channel CH2: %f dB %f deg", a->gain_db, a->phase);
+    /* the text */
+    sine_pair(628.0, 100, 70.71, -45, 0, 0);
+    ana_reset(a);
+    ana_run(a, M_MEAS, 0, 0, 8000, 1000000);
+    ana_line(a, M_MEAS, 0, 0, 4, line);
+    CHECK(!strcmp(line, "CH2/CH1 -3.0dB -45.0deg at 1.592kHz"), "text: '%s'", line);
+    /* no output at all: no made-up number */
+    sine_pair(500.0, 100, 0, 0, 0, 0);
+    ana_reset(a);
+    ana_run(a, M_MEAS, 0, 0, 8000, 1000000);
+    CHECK(ana_line(a, M_MEAS, 0, 0, 4, line) && !strcmp(line, "CH2/CH1 no output at 2.000kHz"), "no output: '%s'", line);
+}
+
+/* ---- Bode: the sweep ------------------------------------------------------------------------------------------------
+ * The circuit is an RC low-pass with its corner at FC, or what `circuit` says. The fake scope: the generator plays the
+ * frequency of the DDS word (registers 0x80 .. 0x82), 1 V amplitude; a capture is n samples at (n / 16) / the time
+ * base, in codes of 25 per division of each channel's V/div. bode_loop is what decode_ui.c's hunt does: arm when
+ * ana_bode_arm says so, "capture", ana_run, until that returns 1. */
+static double bode_fc = 1591.55, bode_in = 1.0;
+static int bode_mode;                                     /* 0 low-pass, 1 no input (the output is off), 2 no output, 3 a sharp band-pass */
+static double dds_hz(void) { return ((double)dds48_hi * 4294967296.0 + dds48_lo) * 125e6 / 281474976710656.0; }
+
+static uint32_t bode_capture(uint32_t n)
+{
+    double rate = (n / 16.0) / tb_sec(tb_idx), f = dds_hz(), w = f / bode_fc;
+    double g = bode_mode == 2 ? 0 : 1 / sqrt(1 + w * w), ph = -atan(w), in = bode_mode == 1 ? 0 : bode_in;
+    if (bode_mode == 3) {                                 /* a band-pass, Q = 30 at 22.4 kHz: a sharp peak of 0 dB */
+        double x = f / 22400.0, re = 1 - x * x, im = x / 30.0;
+        g = im / hypot(re, im);
+        ph = M_PI / 2 - atan2(im, re);
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        double x = 2 * M_PI * f * i / rate + 0.3;
+        double a = in * sin(x) / VD[vd_idx[0]] * 25 + noise(), b = in * g * sin(x + ph) / VD[vd_idx[1]] * 25 + noise();
+        sig[0][i] = (int8_t)lrint(a > 127 ? 127 : a < -128 ? -128 : a);
+        sig[1][i] = (int8_t)lrint(b > 127 ? 127 : b < -128 ? -128 : b);
+    }
+    return (uint32_t)rate;
+}
+
+static int bode_begin_t(void *st, unsigned f0, unsigned f1, int opt)     /* as decode_ui.c's bode_work: the begin, then the tune */
+{
+    int r = ana_bode_begin(st, f0, f1, opt);
+    if (r)
+        ana_bode_tune(st);
+    return r;
+}
+
+static int bode_step_t(void *st)                          /* ... the step, and the tune it asks for; 1 = the sweep has ended */
+{
+    int r = ana_bode_step(st);
+    if (r == 2)
+        ana_bode_tune(st);
+    return r == 1;
+}
+
+static int bode_loop(void *st, int *shots)
+{
+    for (*shots = 0; *shots < 2000; ) {
+        fake_ms += 7;
+        if (!ana_bode_arm(st))
+            continue;
+        uint32_t rate = bode_capture(8000 - 32);
+        fake_ms += 3;
+        ++*shots;
+        if (ana_run(st, M_BODE, 0, 0, 8000 - 32, rate) || bode_step_t(st)) {       /* the fit, then (from decode_task) the step */
+            ana_bode_end(st);                             /* as decode_ui.c's bode_finish does, with the scope running */
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void test_bode(void)
+{
+    static uint32_t st[ANA_STATE_SIZE / 4];
+    bode_t *b = (bode_t *)st;
+    char line[PKT_LINE];
+    int shots;
+    for (int i = 0; i < 37; i++) {                        /* "5.0ns" "10ns" "20ns" "50ns" ... "1.0ms" ... "1000s" */
+        static const char *const u[4] = {"ns", "us", "ms", "s"};
+        double s = tb_sec(i);
+        int e = s >= 0.9999 ? 3 : s >= 0.9999e-3 ? 2 : s >= 0.9999e-6 ? 1 : 0;
+        double v = s / (e == 3 ? 1 : e == 2 ? 1e-3 : e == 1 ? 1e-6 : 1e-9);
+        if (v < 9.99)
+            sprintf(tb_names[i], "%.1f%s", v, u[e]);
+        else
+            sprintf(tb_names[i], "%.0f%s", v, u[e]);
+    }
+    CHECK(fabsf(tb_seconds(tb_names[18]) - 5e-3f) < 1e-9f && !strcmp(tb_names[18], "5.0ms"), "the fake's time bases: %s", tb_names[18]);
+    vd_idx[0] = vd_idx[1] = 6;
+    vd_put(0);
+    vd_put(1);
+    /* the frequency names and values */
+    static const char *const fn[BODE_FREQS] = {"10Hz", "20Hz", "50Hz", "100Hz", "200Hz", "500Hz", "1kHz", "2kHz", "5kHz", "10kHz",
+                                               "20kHz", "50kHz", "100kHz", "200kHz", "500kHz", "1MHz", "2MHz", "5MHz", "10MHz", "20MHz"};
+    for (unsigned i = 0; i < BODE_FREQS; i++) {
+        *ana_bode_ftext(line, i) = 0;
+        CHECK(!strcmp(line, fn[i]), "frequency name %u: %s", i, line);
+    }
+    /* 100 Hz .. 1 MHz, 10 points per decade: 41 points */
+    tb_idx = 20;
+    vd_idx[0] = 6;                                        /* CH1 1 V/div: 1 V is one division, too small: the sweep makes it fit */
+    vd_idx[1] = 8;                                        /* CH2 5 V/div */
+    vd_put(0);
+    vd_put(1);
+    gen_programs = forces = 0;
+    gen_wave = 1;                                         /* the generator plays a square, its output off: the sweep makes it */
+    gen_on = 0;                                           /* a sine with the output on, and puts both back */
+    gen_table_ok = 1;
+    gen_outs[0] = 0;
+    ana_reset(st);
+    CHECK(bode_begin_t(st, 3, 15, 1), "begin");
+    CHECK(gen_wave == 0 && gen_on == 1 && gen_programs == 1 && !strcmp(gen_outs, "ON ") && gen_table_ok == 0,
+          "the generator at the start: wave %u, on %u, %u programs, '%s'", gen_wave, gen_on, gen_programs, gen_outs);
+    CHECK(b->n == 41 && b->on, "points %u", b->n);
+    CHECK(fabs(dds_hz() - 100) < 0.001, "the first frequency: %f", dds_hz());
+    CHECK(ana_line(st, M_BODE, 1, 0, 0, line) && !strncmp(line, "Bode 0/41", 9), "progress line: %s", line);
+    CHECK(bode_loop(st, &shots), "the sweep did not end");
+    printf("  %d shots for 41 points\n", shots);
+    CHECK(shots < 41 + 30, "too many shots: %d", shots);
+    CHECK(!b->on && b->cur == 41, "not finished");
+    CHECK(tb_idx == 20 && vd_idx[0] == 6 && vd_idx[1] == 8, "not put back: tb %u, V/div %u %u", tb_idx, vd_idx[0], vd_idx[1]);
+    CHECK(gen_programs == 2 && gen_wave == 1 && gen_on == 0 && !strcmp(gen_outs, "ON OFF "),
+          "the generator as before: %u programs, wave %u, on %u, '%s'", gen_programs, gen_wave, gen_on, gen_outs);
+    gen_wave = 0;                                         /* a sine with the output on already: the output stays on */
+    gen_on = 1;
+    gen_outs[0] = 0;
+    double worst_db = 0, worst_ph = 0;
+    for (unsigned k = 0; k < 41; k++) {
+        double f = 100 * pow(10, k / 10.0), w = f / bode_fc, db = -10 * log10(1 + w * w), ph = -atan(w) * 180 / M_PI;
+        if (db > -35) {                                   /* (under it the output is a code or two) */
+            worst_db = fmax(worst_db, fabs(b->g[k] / 10.0 - db));
+            worst_ph = fmax(worst_ph, fabs(b->p[k] / 10.0 - ph));
+        }
+    }
+    printf("  worst error above -35 dB: %.2f dB, %.2f deg\n", worst_db, worst_ph);
+    CHECK(worst_db < 0.3 && worst_ph < 1.5, "the points: %.2f dB %.2f deg off", worst_db, worst_ph);
+    for (unsigned l = 0; l < 6; l++)
+        if (ana_line(st, M_BODE, 1, 0, l, line))
+            printf("  | %s\n", line);
+    CHECK(ana_line(st, M_BODE, 1, 0, 0, line) && !strncmp(line, "Bode 41/41  -3dB 1.5", 20), "the corner: %s", line);
+    CHECK(ana_line(st, M_BODE, 1, 0, 3, line) && !strcmp(line, "#1 100.0Hz 0.0dB -3.6deg"), "the first point: %s", line);
+    CHECK(ana_line(st, M_BODE, 1, 0, 2 + 41, line) && !strncmp(line, "#41 1.000MHz -5", 15), "the last point: %s", line);
+    CHECK(!ana_line(st, M_BODE, 1, 0, 3 + 41, line), "a line after the last point");
+    /* a run on a stopped capture, without a sweep: the result stays */
+    CHECK(!ana_run(st, M_BODE, 1, 0, 7968, 250000) && b->cur == 41 && ana_line(st, M_BODE, 1, 0, 3, line), "a run without a sweep");
+    /* stopped by hand in the middle: put back, the points so far stay */
+    tb_idx = 12;
+    ana_reset(st);
+    bode_begin_t(st, 6, 12, 0);                         /* 1 kHz .. 100 kHz, 5 a decade: 11 points */
+    CHECK(b->n == 11, "points %u", b->n);
+    for (shots = 0; b->cur < 4 && shots < 100; shots++) {
+        fake_ms += 50;
+        if (ana_bode_arm(st)) {
+            ana_run(st, M_BODE, 0, 0, 7968, bode_capture(7968));
+            bode_step_t(st);
+        }
+    }
+    ana_bode_end(st);
+    CHECK(tb_idx == 12 && !b->on && b->cur == 4 && gen_programs == 4 && gen_on == 1 && gen_wave == 0 && !strcmp(gen_outs, "ON "),
+          "stopped by hand: tb %u cur %u, %u programs, on %u, '%s'", tb_idx, b->cur, gen_programs, gen_on, gen_outs);
+    CHECK(ana_line(st, M_BODE, 0, 0, 0, line) && !strncmp(line, "Bode 4/11 stopped", 17), "stopped line: %s", line);
+    ana_bode_end(st);
+    CHECK(gen_programs == 4, "ended twice");
+    /* the generator's amplitude: its text, and steps of 1-2-5 inside 20 mV .. 5 V */
+    gen_ampl = 1000;
+    *ana_gen_ampl_text(line) = 0;
+    CHECK(!strcmp(line, "1.00Vpp"), "amplitude text: %s", line);
+    ana_gen_ampl_step(1);
+    CHECK(gen_ampl == 2000, "amplitude up: %d", (int)gen_ampl);
+    ana_gen_ampl_step(1);
+    ana_gen_ampl_step(1);
+    CHECK(gen_ampl == 5000, "amplitude at the top: %d", (int)gen_ampl);
+    gen_ampl = 330;
+    ana_gen_ampl_step(-1);
+    *ana_gen_ampl_text(line) = 0;
+    CHECK(gen_ampl == 200 && !strcmp(line, "200mVpp"), "amplitude down from 330: %d %s", (int)gen_ampl, line);
+    for (int k = 0; k < 5; k++)
+        ana_gen_ampl_step(-1);
+    CHECK(gen_ampl == 20, "amplitude at the bottom: %d", (int)gen_ampl);
+    gen_ampl = 1000;
+    /* the shot does not come: force a trigger, again after a while */
+    ana_reset(st);
+    bode_begin_t(st, 6, 9, 0);
+    forces = 0;
+    while (!ana_bode_arm(st))
+        fake_ms += 5;
+    CHECK(!ana_bode_force(st), "forced at once");
+    fake_ms += 5000;
+    CHECK(ana_bode_force(st) && !ana_bode_force(st), "not forced after 5 s");
+    ana_bode_end(st);
+    /* nothing on CH1: the sweep ends and says what to check */
+    bode_mode = 1;
+    ana_reset(st);
+    bode_begin_t(st, 6, 9, 0);
+    CHECK(bode_loop(st, &shots) && shots <= 8, "no input: %d shots", shots);
+    CHECK(ana_line(st, M_BODE, 0, 0, 0, line) && !strcmp(line, "No signal on CH1: connect Gen Out to CH1"), "no input: %s", line);
+    CHECK(!b->on && vd_idx[0] == 6, "no input: not put back (%u)", vd_idx[0]);
+    /* nothing on CH2: every point "low", no corner */
+    bode_mode = 2;
+    ana_reset(st);
+    bode_begin_t(st, 6, 9, 0);
+    CHECK(bode_loop(st, &shots), "no output: no end");
+    CHECK(ana_line(st, M_BODE, 0, 0, 3, line) && !strcmp(line, "#1 1.000kHz no output"), "no output: %s", line);
+    bode_mode = 0;
+    /* what cannot start */
+    ana_reset(st);
+    CHECK(!bode_begin_t(st, 9, 9, 0) && ana_line(st, M_BODE, 0, 0, 0, line) && !strcmp(line, "Stop must be above Start"), "span: %s", line);
+    ch_on[1] = 0;
+    CHECK(!bode_begin_t(st, 3, 9, 0) && ana_line(st, M_BODE, 0, 0, 0, line) && !strcmp(line, "CH1 and CH2 must be on"), "channel off: %s", line);
+    ch_on[1] = 1;
+    has_gen = 0;
+    CHECK(!bode_begin_t(st, 3, 9, 0) && ana_line(st, M_BODE, 0, 0, 0, line) && !strcmp(line, "This model has no generator"), "no generator: %s", line);
+    has_gen = 1;
+    /* 20 a decade over 6 decades would be 121 points: fewer a decade, to fit */
+    ana_reset(st);
+    CHECK(bode_begin_t(st, 0, 18, 2) && b->n <= BODE_MAX && b->n > 30, "the most points: %u", b->n);
+    ana_bode_end(st);
+    /* ---- with the area strips free: 251 points, 50 a decade */
+    fa_on = 1;
+    vd_idx[0] = vd_idx[1] = 6;
+    vd_put(0);
+    vd_put(1);
+    ana_reset(st);
+    CHECK(bode_begin_t(st, 3, 15, 3) && b->n == 201 && b->ppd == 50 && b->big, "50 a decade over 4 decades: %u points, %u a decade", b->n, b->ppd);
+    CHECK(bode_loop(st, &shots) && b->cur == 201, "the long sweep: %u of %u", b->cur, b->n);
+    {
+        double worst_db = 0, worst_ph = 0;
+        for (unsigned k = 0; k < 201; k++) {
+            double f = 100 * pow(10, k / 50.0), w = f / bode_fc, db = -10 * log10(1 + w * w), ph = -atan(w) * 180 / M_PI;
+            if (db > -35) {
+                worst_db = fmax(worst_db, fabs(BG(b)[k] / 10.0 - db));
+                worst_ph = fmax(worst_ph, fabs(BP(b)[k] / 10.0 - ph));
+            }
+        }
+        printf("  201 points in %d shots; worst error above -35 dB: %.2f dB, %.2f deg\n", shots, worst_db, worst_ph);
+        CHECK(worst_db < 0.3 && worst_ph < 1.5, "the 201 points: %.2f dB %.2f deg off", worst_db, worst_ph);
+    }
+    CHECK((uint8_t *)BG(b) >= fa_mem && (uint8_t *)BG(b) < fa_mem + sizeof fa_mem && b->g[5] == 0, "the points are in the freed area");
+    CHECK(ana_line(st, M_BODE, 3, 0, 2, line) && !strcmp(line, "100Hz..1MHz  50 a decade"), "the settings line: %s", line);
+    CHECK(ana_line(st, M_BODE, 3, 0, 2 + 201, line) && !strncmp(line, "#201 1.000MHz", 13) && !ana_line(st, M_BODE, 3, 0, 3 + 201, line), "the last line: %s", line);
+    CHECK(bode_begin_t(st, 0, 18, 3) && b->n == 121 && b->ppd == 20, "6 decades: %u points, %u a decade", b->n, b->ppd);
+    ana_bode_end(st);
+    /* zoom: a decade around the marker, 50 points; then Start .. Stop again */
+    ana_reset(st);
+    bode_begin_t(st, 6, 12, 1);                         /* 1 kHz .. 100 kHz, 10 a decade: 21 points */
+    CHECK(!ana_bode_zoom(st), "zoom while it sweeps");
+    CHECK(bode_loop(st, &shots) && b->cur == 21, "the sweep before the zoom");
+    CHECK(!ana_bode_zoom(st) && !ana_bode_zoomed(st), "zoom without a marker");
+    CHECK(ana_bode_marker(st, 1) == MK_M && b->mk == 11 && ana_bode_zoom(st), "the marker at 10 kHz, zoom asked");
+    CHECK(bode_begin_t(st, 6, 12, 1) && b->n == 51 && b->ppd == 50 && fabsf(b->fa - 3162.28f) < 1.0f && fabs(dds_hz() - 3162.28) < 0.5,
+          "the zoomed sweep: %u points, from %f, DDS %f", b->n, b->fa, dds_hz());
+    CHECK(bode_loop(st, &shots) && b->cur == 51 && ana_bode_zoomed(st), "the zoomed sweep ran: %u", b->cur);
+    CHECK(ana_line(st, M_BODE, 1, 0, 2, line) && !strcmp(line, "3.16kHz..31.6kHz  50 a decade"), "the zoom's settings line: %s", line);
+    CHECK(fabs(BG(b)[25] / 10.0 + 10 * log10(1 + pow(10000 / bode_fc, 2))) < 0.3, "the zoom's middle point is 10 kHz: %d", BG(b)[25]);
+    CHECK(bode_begin_t(st, 6, 12, 1) && b->n == 21 && b->fa == 0.0f, "the next sweep is Start .. Stop again: %u", b->n);
+    ana_bode_end(st);
+    /* two markers: the key steps none, M, A (B a tenth to its right), B, none; the arrows move the active one; up
+     * sweeps from A to B at 50 a decade */
+    ana_reset(st);
+    bode_begin_t(st, 6, 12, 1);                         /* 1 kHz .. 100 kHz, 21 points */
+    bode_loop(st, &shots);
+    CHECK(ana_bode_marker(st, 0) == MK_OFF && ana_bode_marker(st, 1) == MK_M && b->mk == 11, "M: %u", b->mk);
+    CHECK(ana_bode_marker(st, 1) == MK_A && b->mk == 11 && b->mkb == 13, "the pair: A %u, B %u", b->mk, b->mkb);
+    ana_bode_marker(st, 3);
+    ana_bode_marker(st, 3);
+    CHECK(b->mk == 9 && b->mkb == 13, "left twice moves A: %u %u", b->mk, b->mkb);
+    CHECK(ana_bode_marker(st, 1) == MK_B, "B active");
+    ana_bode_marker(st, 2);
+    CHECK(b->mk == 9 && b->mkb == 14, "right moves B: %u %u", b->mk, b->mkb);
+    CHECK(ana_bode_zoom(st), "zoom to the pair");          /* A = 6.31 kHz, B = 19.95 kHz: half a decade, 26 points */
+    CHECK(bode_begin_t(st, 6, 12, 1) && b->n == 26 && b->ppd == 50 && fabsf(b->fa - 6309.6f) < 2.0f, "A .. B: %u points from %f", b->n, b->fa);
+    CHECK(bode_loop(st, &shots) && fabs(bode_freq(b, 25) - 19952.6) < 30 && ana_bode_zoomed(st), "A .. B ran: to %f", bode_freq(b, 25));
+    CHECK(ana_line(st, M_BODE, 1, 0, 2, line) && !strcmp(line, "6.31kHz..19.9kHz  50 a decade"), "A .. B's settings line: %s", line);
+    CHECK(ana_bode_marker(st, 0) == MK_OFF, "a new sweep has no marker");
+    ana_bode_marker(st, 1);
+    ana_bode_marker(st, 1);
+    ana_bode_marker(st, 2);                               /* A onto B's point (two to its right): no sweep */
+    ana_bode_marker(st, 2);
+    CHECK(b->mk == b->mkb && !ana_bode_zoom(st), "A on B: no zoom (%u %u)", b->mk, b->mkb);
+    ana_bode_marker(st, 2);                               /* A to the right of B: the sweep runs from the lower one */
+    {
+        float shown = bode_freq(b, 0);
+        CHECK(b->mk > b->mkb && ana_bode_zoom(st) && fabsf(b->v0[0] - bode_freq(b, b->mkb - 1u)) < 1.0f, "A over B: from B");
+        CHECK(bode_freq(b, 0) == shown, "asking for a zoom moved the sweep that is shown: %f -> %f", shown, bode_freq(b, 0));
+    }
+    b->tries = 0;
+    CHECK(ana_bode_marker(st, 1) == MK_B && ana_bode_marker(st, 1) == MK_OFF && !b->mk && !b->mkb, "the key's last step: none");
+    /* Refine: on a sharp peak the even grid of 10 a decade misses it by 17 dB; with Refine = Auto points are put in
+     * around it until it is found, and nowhere else */
+    bode_mode = 3;
+    ana_reset(st);
+    bode_begin_t(st, 3, 15, 1);                         /* plain: 41 points */
+    bode_loop(st, &shots);
+    {
+        int best = -9999;
+        for (unsigned k = 0; k < b->n; k++)
+            best = BG(b)[k] > best ? BG(b)[k] : best;
+        CHECK(b->n == 41 && best < -100, "the even grid on the peak: %u points, highest %d", b->n, best);
+    }
+    ana_reset(st);
+    CHECK(bode_begin_t(st, 3, 15, 1 | 4) && (b->rf & RF_WANT), "Refine asked");
+    CHECK(bode_loop(st, &shots) && (b->rf & RF_REF), "the refined sweep ended");
+    {
+        int best = -9999, sorted = 1, low_part = 0, near = 0;
+        unsigned bk = 0;
+        for (unsigned k = 0; k < b->n; k++) {
+            if (BG(b)[k] > best) {
+                best = BG(b)[k];
+                bk = k;
+            }
+            sorted &= !k || bode_freq(b, k) > bode_freq(b, k - 1);
+            low_part += bode_freq(b, k) < 1000.5f;
+            near += bode_freq(b, k) > 20000.0f && bode_freq(b, k) < 25000.0f;
+        }
+        printf("  refined: %u points in %d shots, highest %.1f dB at %.2f kHz, %d points in 20 .. 25 kHz\n", b->n, shots, best / 10.0,
+               bode_freq(b, bk) / 1000, near);
+        CHECK(b->n > 41 && b->n <= BODE_BIG && b->cur == b->n, "the points: %u (cur %u)", b->n, b->cur);
+        CHECK(best > -15 && fabs(bode_freq(b, bk) - 22400) < 22400 * 0.012, "the peak: %.1f dB at %f", best / 10.0, bode_freq(b, bk));
+        CHECK(sorted, "the points are not in the order of their frequencies");
+        {
+            int grid = 0;                                 /* the grid's own points keep their frequencies: 1 kHz and 10 kHz are there */
+            for (unsigned k = 0; k < b->n; k++)
+                grid += fabs(bode_freq(b, k) - 1000) < 0.2 || fabs(bode_freq(b, k) - 10000) < 2.0;
+            CHECK(grid == 2, "the grid's points moved: %d of 2 found", grid);
+        }
+        CHECK(low_part == 11 && near >= 8, "where the points went: %d under 1 kHz, %d near the peak", low_part, near);
+        CHECK(fabs(bode_freq(b, 0) - 100) < 0.05 && fabs(bode_freq(b, b->n - 1) - 1e6) < 1e6 * 0.002, "the ends: %f %f", bode_freq(b, 0), bode_freq(b, b->n - 1));
+        CHECK(ana_line(st, M_BODE, 1, 0, 2, line) && !strcmp(line, "100Hz..1MHz  10 a decade, refined"), "the settings line: %s", line);
+        CHECK(ana_line(st, M_BODE, 1, 0, 2 + b->n, line) && !strncmp(line, "#", 1) && !ana_line(st, M_BODE, 1, 0, 3 + b->n, line), "the last line");
+        CHECK(pl_x(b, 0) == PX0 && pl_x(b, b->n - 1) == PX0 + PW && pl_x(b, bk) > PX0 + PW / 2 && pl_x(b, bk) < PX0 + PW * 2 / 3, "the peak's column: %d", pl_x(b, bk));
+    }
+    bode_mode = 0;                                        /* a plain low-pass asks for no more points: 2 dB and 13 degrees a step at most */
+    ana_reset(st);
+    bode_begin_t(st, 3, 15, 1 | 4);
+    CHECK(bode_loop(st, &shots) && b->n == 41 && !(b->rf & RF_REF), "a smooth curve refined: %u points, rf %02X", b->n, b->rf);
+    CHECK(ana_line(st, M_BODE, 1, 0, 2, line) && !strcmp(line, "100Hz..1MHz  10 a decade"), "nothing put in: not called refined: %s", line);
+    fa_on = 0;                                            /* without the area: Refine does nothing */
+    bode_mode = 3;
+    ana_reset(st);
+    bode_begin_t(st, 3, 15, 1 | 4);
+    CHECK(bode_loop(st, &shots) && b->n == 41 && !(b->rf & RF_REF), "Refine without the area: %u points", b->n);
+    bode_mode = 0;
+    fa_on = 1;
+    /* the area is lost after a sweep: no points, and the line says so */
+    ana_reset(st);
+    bode_begin_t(st, 6, 9, 0);
+    bode_loop(st, &shots);
+    fa_gen_v++;
+    CHECK(ana_bode_points(st) == 0 && ana_line(st, M_BODE, 0, 0, 0, line) && !strcmp(line, "The sweep's points are gone: Run again") &&
+          !ana_line(st, M_BODE, 0, 0, 3, line), "the area lost: %s", line);
+    /* ... and in the middle of one: the sweep ends */
+    ana_reset(st);
+    bode_begin_t(st, 6, 9, 0);
+    fake_ms += 500;
+    ana_bode_arm(st);
+    fa_gen_v++;
+    CHECK(ana_run(st, M_BODE, 0, 0, 7968, bode_capture(7968)) == 1 && ana_line(st, M_BODE, 0, 0, 0, line) &&
+          !strcmp(line, "The sweep's points are gone: Run again"), "the area lost in a sweep: %s", line);
+    ana_bode_end(st);
+    fa_on = 0;
+    /* without the area a zoom fits the state: 51 points */
+    ana_reset(st);
+    bode_begin_t(st, 6, 12, 1);
+    bode_loop(st, &shots);
+    ana_bode_marker(st, 1);
+    ana_bode_zoom(st);
+    CHECK(bode_begin_t(st, 6, 12, 1) && b->n == 51 && !b->big, "a zoom without the area: %u points", b->n);
+    ana_bode_end(st);
+    vd_idx[0] = vd_idx[1] = 6;
+    vd_put(0);
+    vd_put(1);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 3)
@@ -555,6 +1099,10 @@ int main(int argc, char **argv)
     test_trig();
     printf("Meas:\n");
     test_meas();
+    printf("Meas, gain and phase:\n");
+    test_gain();
+    printf("Bode:\n");
+    test_bode();
     printf("FFT:\n");
     test_fft();
     printf("Math / Mask:\n");

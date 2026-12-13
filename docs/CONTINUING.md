@@ -34,7 +34,12 @@ where the stock code is made to call it.
   the screen layer is drawn in horizontal strips through a small buffer instead of a full 38 KB frame, which
   frees about 28 KB while it is on.
 - **Stack.** The stock stack is 1 KB and the patch runs on it. The patch's own call chains may use 520 bytes at
-  most; `tools/stack_check.py` measures them.
+  most; `tools/stack_check.py` measures them. That check does not see what a stock routine needs when the patch
+  calls it: the routines that change a setting (time base, V/div, generator, XY) take some 400 bytes more. Call
+  them only from the top of `decode_task` (as `bode_work` in `fw/decode_ui.c` does for a Bode sweep), never from
+  under a key's or the hunt's chain, and measure the real peak in the emulator
+  (`tools/emu/tests/stack_plot_screens.py`, which fails over 900 of the 1024 bytes). A sweep that did this wrong
+  came within 4 bytes of the end of the stack before it was measured.
 - **Keys.** The stock key task looks at the keys once per main-loop pass and knows only a key that is down at
   that moment, but a pass can take 0.2 to 0.4 s (a decode, the multimeter screen, a frame with strips). So the
   patch looks at the key matrix during the long work as well (`key_sample` in `fw/decode_ui.c`,
@@ -184,11 +189,12 @@ The current build is in [release/](../release/). What it does is in the [README]
 
 **Limits to plan around**
 
-- Flash: about 21.1 KB are free (build 29860315), most of it in the regions `FLASH5`, `FLASH11` and `FLASH16`;
+- Flash: about 7.4 KB are free (build 29930842), most of it in the regions `FLASH5`, `FLASH11` and `FLASH16`;
   the others are full to a few dozen bytes. `tools/build_patch.py` prints the figures for each region.
 - RAM: the state struct is full, and so is `RAM2` (3,008 of 3,016 bytes). New state needs room found first; the
   area strips free is there only while strips draw.
-- Stack: the deepest chain uses 508 of the 520 bytes.
+- Stack: the deepest chain uses 520 of the 520 bytes (the Bode fit under the hunt): anything added to that chain needs
+  room made first. The peak in the emulator, stock routines included, is 876 of 1024 bytes.
 - One pass over 4,000 samples takes 30 to 100 ms on the scope. A DMX decode takes about 200 ms.
 
 **Ideas not started**

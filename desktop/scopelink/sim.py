@@ -124,6 +124,8 @@ DMM_LINE_BUILD = 28899978                # the first build whose :DECode? answer
 STRIPS_BUILD = 28892151                  # the first build that can draw the screen in strips: st= in the report, `:DECode X n`
 PLOG_BUILD = 28915367                    # the first build with the packet log: `:DECode? L`, `:DECode LOG CLEAR`
 PULSE_BUILD = 28921840                   # the first build with the mode Pulse, the software pulse trigger
+PLOT_BUILD = 29927956                    # the first build with the FFT and Bode plot screens: the Horizontal list's "XY mode" row is
+                                         # "XY / FFT / Bode" there (Off, XY, FFT, Bode; the simulator has Off and XY)
 MODBUS_BUILD = 29355032                  # the first build with the mode Modbus (Modbus RTU), between IR and Meas
 TEST_GONE_BUILD = 29194953               # the first build without `:DECode TEST` (the colour swatches, taken out 2026-12-04)
 THEME_BUILD = 29184522                   # the first build with 8 built-in themes and 8 own slots: THEme 0..15,
@@ -1500,7 +1502,9 @@ class SimScope:
         return "HORIZONTAL", None, [
             ("Timebase", TIMEBASES[s["tb"]], False), ("Position", _seconds(s["hoffset"] * tb / 25), held),
             ("Position to centre", ">", held), ("Acquire", "Peak detect" if s["acq"] == "PEAK" else "Sample", False),
-            ("Memory depth", s["depth"], s["stopped"]), ("XY mode", "on" if s["xy"] == "ON" else "off", False),
+            ("Memory depth", s["depth"], s["stopped"]),
+            ("XY / FFT / Bode", "XY" if s["xy"] == "ON" else "Off", False) if self.build >= PLOT_BUILD
+            else ("XY mode", "on" if s["xy"] == "ON" else "off", False),
             ("Refresh rate", "Low" if s["refresh"] == "LOW" else "High", False),
             ("Counter", "off" if s["counter"] == "OFF" else "on", False)]
 

@@ -1600,6 +1600,18 @@ static uint8_t f_roll_tb = 24;                           /* 0x20000120: the time
 #define FW_REF_SHOWN(i)    (f_ref_shown[(i) & 3])
 #define FW_REF_VALID(i)    (f_ref_valid[(i) & 3])
 #define FW_GEN_TABLE_OK    (gen_table_ok)
+/* (the Bode sweep's generator) the settings it touches, and what it called */
+static uint8_t f_gen_wave;
+static int32_t f_gen_ampl = 1000;
+static uint32_t f_gen_on;
+static char f_gen_calls[64];
+static int f_gen_out(const char *s) { f_gen_on = s[1] == 'N'; strncat(f_gen_calls, s, sizeof f_gen_calls - strlen(f_gen_calls) - 2); strcat(f_gen_calls, " "); return 3; }
+static void f_gen_clamp(void) { if (f_gen_ampl > 5000) f_gen_ampl = 5000; if (f_gen_ampl < 20) f_gen_ampl = 20; }
+#define FW_GEN_WAVE        (f_gen_wave)
+#define FW_GEN_AMPL        (f_gen_ampl)
+#define FW_GEN_ON          (f_gen_on)
+#define fw_gen_out         f_gen_out
+#define fw_gen_clamp       f_gen_clamp
 #define FW_DMM_VALUE       (dmm_value)
 #define FW_DMM_UNIT        (dmm_unit)
 #define FW_DMM_FUNC        (dmm_func)
@@ -2879,6 +2891,7 @@ static void section52(void);
 static void section53(void);
 static void section54(void);
 static void section55(void);
+static void section58(void);
 static int report_of(const char *path, int strips);
 
 /* test_ui                              every test
@@ -3244,7 +3257,7 @@ int main(int argc, char **argv)
     S.place = PLACE_BOTTOM;
     CHECK(!strcmp(row_value(0), "DMX"), "Mode reads %s", row_value(0));
     DECODE_MENU.change(0, -1);
-    CHECK(S.proto == M_END - 1 && !strcmp(row_value(0), "Pulse"), "Mode back from DMX: %u %s", S.proto, row_value(0));
+    CHECK(S.proto == M_END - 1 && !strcmp(row_value(0), "Bode"), "Mode back from DMX: %u %s", S.proto, row_value(0));
     DECODE_MENU.change(0, 1);
     CHECK(S.proto == P_DMX, "Mode forward from Pulse: %u", S.proto);
     CHECK(!strcmp(row_value(1), "CH1"), "Source reads %s", row_value(1));
@@ -4862,7 +4875,7 @@ int main(int argc, char **argv)
         static const char *const t_lab[] = {"Level", "Set level to 50 %", "Source", "Slope", "Sweep", "Coupling", "Force trigger"};
         static const char *const c_lab[] = {"V/div", "Position", "Position to 0", "Coupling", "Probe unit", "Probe ratio", "User ratio",
                                             "User digit", "Bandwidth limit", "Channel"};
-        static const char *const h_lab[] = {"Timebase", "Position", "Position to centre", "Acquire", "Memory depth", "XY mode",
+        static const char *const h_lab[] = {"Timebase", "Position", "Position to centre", "Acquire", "Memory depth", "XY / FFT / Bode",
                                             "Refresh rate", "Counter"};
         CHECK(t->nrows == 7 && !strcmp(t->title, "TRIGGER") && h->nrows == 8 && !strcmp(h->title, "HORIZONTAL"), "list sizes %u %u", t->nrows, h->nrows);
         for (unsigned r = 0; r < 7 && r < t->nrows; r++)
@@ -4989,7 +5002,7 @@ int main(int argc, char **argv)
         f_counter = 0;
         f_depth_idx = 1;
         CHECK(!strcmp(lv(h, 0), "1.0ms") && !strcmp(lv(h, 1), "20.00us") && !strcmp(lv(h, 2), ">") && !strcmp(lv(h, 3), "Sample") &&
-              !strcmp(lv(h, 4), "8K") && !strcmp(lv(h, 5), "<off>") && !strcmp(lv(h, 6), "High") && !strcmp(lv(h, 7), "<off>"),
+              !strcmp(lv(h, 4), "8K") && !strcmp(lv(h, 5), "Off") && !strcmp(lv(h, 6), "High") && !strcmp(lv(h, 7), "<off>"),
               "Horizontal values: %s | %s | %s", lv(h, 0), lv(h, 1), lv(h, 4));
         f_tb_idx = 36;
         f_hpos = -3;
@@ -4997,7 +5010,7 @@ int main(int argc, char **argv)
         f_counter = 1;
         f_depth_idx = 0;
         CHECK(!strcmp(lv(h, 0), "1000s") && !strcmp(lv(h, 1), "-12.00us") && !strcmp(lv(h, 3), "Peak detect") && !strcmp(lv(h, 4), "4K") &&
-              !strcmp(lv(h, 5), "<on>") && !strcmp(lv(h, 6), "Low") && !strcmp(lv(h, 7), "<on>"), "Horizontal values 2: %s | %s | %s", lv(h, 0), lv(h, 1), lv(h, 3));
+              !strcmp(lv(h, 5), "XY") && !strcmp(lv(h, 6), "Low") && !strcmp(lv(h, 7), "<on>"), "Horizontal values 2: %s | %s | %s", lv(h, 0), lv(h, 1), lv(h, 3));
         f_tb_idx = 37;                                   /* no such time base: no read past the table */
         CHECK(!strcmp(lv(h, 0), "-"), "time base 37 reads %s", lv(h, 0));
         f_tb_idx = 19;
@@ -5295,8 +5308,31 @@ int main(int argc, char **argv)
         h->change(5, 1);
         CHECK(f_xy == 1, "XY right: %u", f_xy);
         CALLS("xy(1) ", "XY called '%s'", calls);
+        h->change(5, 1);                                 /* (2026-12-13) Off -> XY -> FFT -> Bode -> Off: the last two are plot screens of ours */
+        CALLS("xy(0) ", "XY to FFT called '%s'", calls);
+        CHECK(decode_plot() == 1 && S.proto == M_FFT && !f_xy && !strcmp(lv(h, 5), "FFT"), "the FFT screen: plot %d, mode %u, row %s", decode_plot(), S.proto, lv(h, 5));
         h->change(5, 1);
-        CALLS("xy(0) ", "XY back called '%s'", calls);
+        calls[0] = 0;
+        CHECK(decode_plot() == 2 && S.proto == M_BODE && !f_xy && !strcmp(lv(h, 5), "Bode"), "the Bode screen: plot %d, mode %u, row %s", decode_plot(), S.proto, lv(h, 5));
+        h->change(5, 1);
+        CALLS("", "Bode to Off called '%s'", calls);
+        CHECK(decode_plot() == 0 && !f_xy && !strcmp(lv(h, 5), "Off"), "the scope screen again: plot %d, row %s", decode_plot(), lv(h, 5));
+        h->change(5, -1);                                /* left from Off: Bode, FFT, XY, Off */
+        CHECK(decode_plot() == 2, "left from Off: plot %d", decode_plot());
+        h->change(5, -1);
+        CHECK(decode_plot() == 1 && f_xy == 0, "left from Bode: plot %d, XY %u", decode_plot(), f_xy);
+        h->change(5, -1);
+        CHECK(decode_plot() == 0 && f_xy == 1, "left from FFT: plot %d, XY %u", decode_plot(), f_xy);
+        h->change(5, -1);
+        CHECK(decode_plot() == 0 && f_xy == 0, "left from XY: plot %d, XY %u", decode_plot(), f_xy);
+        f_model[7] = 'X';                                /* a model without a generator (no S in its name): no Bode */
+        CHECK(!strcmp(h->label(5), "XY / FFT"), "the row without a generator: %s", h->label(5));
+        h->change(5, -1);
+        CHECK(decode_plot() == 1, "left from Off without a generator: plot %d", decode_plot());
+        h->change(5, 1);
+        f_model[7] = 'S';
+        set("PROTO DMX");
+        calls[0] = 0;
         h->change(6, -1);
         CHECK(f_refresh_v == 1, "Refresh left: %u", f_refresh_v);
         CALLS("refresh(1) ", "Refresh called '%s'", calls);
@@ -10922,6 +10958,7 @@ int main(int argc, char **argv)
     section53();
     section54();
     section55();
+    section58();
     CHECK(!n_skewed, "%u samples were read from one FIFO register alone (the skewed record)", n_skewed);
 
     printf(failures ?"%d FAILURES\n" : "all passed\n", failures);
@@ -17240,7 +17277,7 @@ static void section47(void)
     /* 47.1 the capabilities */
     snprintf(rep, sizeof rep, "%s", query("C"));
     CHECK(!strncmp(rep, "# caps build=", 13) && strstr(rep, " model=HDS2202S_LS ") &&
-          strstr(rep, " modes=DMX,UART,LIN,I2C,SPI,CAN,WS2812,IR,Modbus,Meas,Math,FFT,Mask,Pulse ") && strstr(rep, " fft=Hann,Rect,Blackman ") &&
+          strstr(rep, " modes=DMX,UART,LIN,I2C,SPI,CAN,WS2812,IR,Modbus,Meas,Math,FFT,Mask,Pulse ") && strstr(rep, ",flash,plot,bode") && strstr(rep, " fft=Hann,Rect,Blackman ") &&
           strstr(rep, " queries=C,L,M,R,S,T ") && strstr(rep, " has=") && strstr(rep, "\n# end\n") && count_str(rep, "\n") == 2,
           "47.1 the capabilities:\n%s", rep);
     {
@@ -17841,6 +17878,333 @@ static void section54(void)
  * idle. Read the right way up, the bytes before the decoder is in step (no idle of a whole frame, no BREAK yet) have
  * framing errors; read upside down the rest is rubbish without framing errors. The polarity is chosen by the bytes after
  * the decoder got in step: both clean = the set polarity stays. Before step 55 the two first records came out pol=inv. */
+/* ---- section 58: the Bode plot screen (2026-12-12) --------------------------------------------------------------------
+ * A screen of ours in place of the scope screen, chosen in the Horizontal list: the whole picture under the header is
+ * ours (no index 0 left for the FPGA's grid and traces), the soft keys are Run / Marker / Details / Settings, the arrows
+ * move the marker, the Decode list and the result list open over it, Back leaves it. */
+static void section58(void)
+{
+    uint8_t *fb = model_fb;                              /* (the frame display_pass hands to overlay_flush) */
+    bode_t *b = (bode_t *)ANA;
+    printf("section 58\n");
+    f_mode = 0;
+    f_stopped = 0;
+    f_xy = 0;
+    strips_set(0);
+    set("PROTO DMX");
+    S.menu.flags = 0;
+    bode_f[0] = bode_f[1] = 0;                             /* Start and Stop at their defaults: 100 Hz, 1 MHz */
+    decode_plot_set(2);
+    CHECK(decode_plot() == 2 && S.proto == M_BODE && plot_on(), "58.1 the screen is on: plot %d, mode %u", decode_plot(), S.proto);
+    /* 58.1 nothing swept yet: the axes of Start and Stop, the four keys, nothing transparent under the header */
+    n_draws = 0;
+    display_pass();
+    CHECK(text_anywhere("Run") && text_anywhere("Marker") && text_anywhere("Details") && text_anywhere("Settings"), "58.1 the soft keys");
+    CHECK(text_anywhere("100Hz") && text_anywhere("1kHz") && text_anywhere("10kHz") && text_anywhere("100kHz") && text_anywhere("1MHz"), "58.1 a label a decade");
+    CHECK(text_anywhere("10") && text_anywhere("-70") && text_anywhere("180") && text_anywhere("-180") && text_anywhere("0"), "58.1 the scales");
+    {
+        unsigned clear = 0;
+        for (int y = 20; y < 240; y++)
+            for (int x = 0; x < 320; x++)
+                clear += fb_pixel(fb, x, y) == 0;
+        CHECK(clear == 0, "58.1 %u transparent pixels under the header", clear);
+    }
+    /* 58.2 a sweep's points: both curves in their colours, the last line, the colour runs of the frame */
+    memset(b, 0, sizeof *b);
+    b->valid = 1;
+    b->n = b->cur = 21;                                  /* 1 kHz .. 100 kHz, 10 a decade: a low-pass with its corner at 10 kHz */
+    b->ppd = 10;
+    b->f0 = 6;
+    b->f1 = 12;
+    for (unsigned k = 0; k < 21; k++) {
+        double w = pow(10, k / 10.0) / 10.0;
+        b->g[k] = (int16_t)lrint(-100 * log10(1 + w * w));
+        b->p[k] = (int16_t)lrint(-atan(w) * 1800 / M_PI);
+    }
+    S.status = ST_OK;
+    display_pass();
+    {
+        unsigned gain = 0, phase = 0;
+        for (int y = 24; y <= 168; y++)
+            for (int x = 30; x <= 292; x++) {
+                gain += fb_pixel(fb, x, y) == 5;
+                phase += fb_pixel(fb, x, y) == 6;
+            }
+        CHECK(gain >= 262 && phase >= 262, "58.2 the curves: %u gain pixels, %u phase pixels", gain, phase);
+        CHECK(fb_pixel(fb, 30, 24 + 18) == 5 || fb_pixel(fb, 30, 24 + 19) == 5, "58.2 the gain starts at 0 dB (one division down)");
+        CHECK(text_anywhere("1kHz") && text_anywhere("100kHz") && !text_anywhere("1MHz"), "58.2 the axis is the sweep's");
+        CHECK(any_drawn("Bode 21/21  -3dB 10.0"), "58.2 the line under the plot");
+        unsigned runs = 0, prev = 99;                    /* (as t42_runs, on this frame) */
+        for (int y = 0; y < 240; y++)
+            for (int x = 0; x < 320; x++) {
+                unsigned v = (unsigned)fb_pixel(fb, x, y);
+                runs += v != prev;
+                prev = v;
+            }
+        printf("  the Bode screen: %u colour runs\n", runs);
+        CHECK(runs < 4000, "58.2 %u colour runs", runs);
+    }
+    /* 58.2b a gain over the scale's top (+20 dB: a 10X setting on a plain wire): the scale moves up, the line gives the range */
+    for (unsigned k = 0; k < 21; k++)
+        b->g[k] += 200;
+    display_pass();
+    CHECK(text_anywhere("30") && text_anywhere("-50") && !text_anywhere("-70"), "58.2b the scale's top is 30 dB");
+    {
+        unsigned top = 0;
+        for (int x = 31; x < 60; x++)
+            top += fb_pixel(fb, x, 24 + 18) == 5 || fb_pixel(fb, x, 24 + 19) == 5;
+        CHECK(top > 10, "58.2b +20 dB is one division under the top: %u", top);
+    }
+    for (unsigned k = 0; k < 21; k++)
+        b->g[k] = (int16_t)(200 + (int)(k % 3));
+    display_pass();
+    CHECK(any_drawn("Bode 21/21  20.0..20.2dB"), "58.2b flat: the range in the line");
+    for (unsigned k = 0; k < 21; k++) {
+        double w = pow(10, k / 10.0) / 10.0;
+        b->g[k] = (int16_t)lrint(-100 * log10(1 + w * w));
+    }
+    /* 58.3 Marker: on at the middle, the arrows move it round the ends, its line; off */
+    menu_pass(2, 30);
+    display_pass();
+    CHECK(b->mk == 11 && any_drawn("M 10.00kHz -3.0dB -45.0deg"), "58.3 the marker: point %u", b->mk);
+    {
+        unsigned red = 0;
+        for (int y = 25; y < 168; y++)
+            red += fb_pixel(fb, 30 + 10 * 262 / 20, y) == 9;
+        CHECK(red > 100, "58.3 the marker's line: %u pixels", red);
+    }
+    menu_pass(14, 30);
+    menu_pass(0, 200);
+    CHECK(b->mk == 12, "58.3 right: point %u", b->mk);
+    for (int k = 0; k < 12; k++) {
+        menu_pass(13, 30);
+        menu_pass(0, 200);
+    }
+    CHECK(b->mk == 21, "58.3 left past the first point: %u", b->mk);
+    n_keys = 0;
+    menu_pass(11, 30);                                   /* up, down: not the channel's V/div behind the plot */
+    menu_pass(0, 200);
+    menu_pass(12, 30);
+    menu_pass(0, 200);
+    CHECK(n_keys == 0, "58.3 up / down reached the stock handler: %u", n_keys);
+    menu_pass(2, 30);                                    /* Marker again: the pair, A where M was and active */
+    display_pass();
+    CHECK(b->act == MK_A && b->mk == 21 && b->mkb == 21 && text_anywhere("A") && text_anywhere("B"), "58.3 the pair: act %u, A %u, B %u", b->act, b->mk, b->mkb);
+    menu_pass(13, 30);
+    menu_pass(0, 200);
+    display_pass();
+    {
+        int hint = 0;
+        for (unsigned k = 0; k < MAXD && k < n_draws; k++)
+            hint |= !strncmp(drawn[k], "A 79.43kHz", 10) && strstr(drawn[k], "Up:A..B") != 0;
+        CHECK(b->mk == 20 && hint, "58.3 left moves A: %u", b->mk);
+    }
+    menu_pass(2, 30);
+    menu_pass(2, 30);
+    CHECK(b->act == MK_OFF && b->mk == 0, "58.3 Marker twice more: off (%u %u)", b->act, b->mk);
+    /* 58.4 Settings and Details open over the plot; the plot's keys still work under them */
+    menu_pass(4, 30);
+    display_pass();
+    CHECK(list_open() && any_drawn("DECODE") && text_anywhere("Start") && text_anywhere("Points/decade"), "58.4 Settings: the Decode list");
+    menu_pass(4, 30);
+    CHECK(!list_open(), "58.4 Settings again closes it");
+    menu_pass(3, 30);
+    display_pass();
+    CHECK(res_open && any_drawn("RESULT"), "58.4 Details: the result list");
+    menu_pass(3, 30);
+    CHECK(!res_open, "58.4 Details again closes it");
+    /* 58.4b the Amplitude row is the generator's own amplitude; the sweep from the screen asks once before it switches the
+     * generator's output on, then makes it a sine, and gives waveform and output back at the end */
+    f_gen_ampl = 1000;
+    f_gen_wave = 2;
+    f_gen_on = 0;
+    f_gen_calls[0] = 0;
+    menu_pass(4, 30);
+    display_pass();
+    CHECK(text_anywhere("Amplitude") && text_anywhere("1.00Vpp"), "58.4b the Amplitude row");
+    DECODE_MENU.change(ROW_VIEW, 1);
+    CHECK(f_gen_ampl == 2000, "58.4b Amplitude right: %d", (int)f_gen_ampl);
+    DECODE_MENU.change(ROW_VIEW, -1);
+    menu_pass(4, 30);
+    menu_pass(1, 30);                                    /* Run: the question, nothing switched */
+    display_pass();
+    CHECK(!S.hunt && f_gen_on == 0 && !f_gen_calls[0] && text_anywhere("The generator output goes ON") && text_anywhere("Sine 1.00Vpp. Run again to start"),
+          "58.4b the question: hunt %u, output %u", S.hunt, (unsigned)f_gen_on);
+    menu_pass(2, 30);                                    /* another key: the question is gone, nothing started */
+    display_pass();
+    CHECK(!S.hunt && !text_anywhere("The generator output goes ON"), "58.4b another key takes the question off");
+    menu_pass(2, 30);
+    menu_pass(1, 30);
+    menu_pass(1, 30);                                    /* Run, Run: the sweep */
+    CHECK(S.hunt && f_gen_on == 1 && f_gen_wave == 0 && !strcmp(f_gen_calls, "ON "), "58.4b the sweep: hunt %u, output %u, wave %u, '%s'", S.hunt,
+          (unsigned)f_gen_on, f_gen_wave, f_gen_calls);
+    display_pass();
+    CHECK(text_anywhere("Stop") && !text_anywhere("Run"), "58.4b the key reads Stop");
+    menu_pass(1, 30);                                    /* Stop: the generator as before */
+    CHECK(!S.hunt && f_gen_on == 0 && f_gen_wave == 2 && !strcmp(f_gen_calls, "ON OFF "), "58.4b stopped: output %u, wave %u, '%s'", (unsigned)f_gen_on, f_gen_wave,
+          f_gen_calls);
+    f_gen_calls[0] = 0;
+    menu_pass(1, 30);                                    /* the next sweep from the same screen starts at once */
+    CHECK(S.hunt && !strcmp(f_gen_calls, "ON "), "58.4b the second sweep asks no more: hunt %u '%s'", S.hunt, f_gen_calls);
+    menu_pass(1, 30);
+    f_gen_wave = 0;
+    /* 58.4b2 the Refine row (the Source row's place): Off / Auto, kept when Points/decade is stepped */
+    S.aopt = 1;
+    CHECK(!strcmp(DECODE_MENU.label(ROW_SOURCE), "Refine") && !strcmp(row_value(ROW_SOURCE), "Off"), "58.4b2 the Refine row: %s %s", DECODE_MENU.label(ROW_SOURCE),
+          row_value(ROW_SOURCE));
+    DECODE_MENU.change(ROW_SOURCE, 1);
+    CHECK(S.aopt == 5 && !strcmp(row_value(ROW_SOURCE), "Auto") && !strcmp(row_value(ROW_STOP), "10"), "58.4b2 Refine Auto: option %02X, points %s", S.aopt, row_value(ROW_STOP));
+    DECODE_MENU.change(ROW_STOP, 1);
+    DECODE_MENU.change(ROW_STOP, 1);
+    CHECK(S.aopt == 7 && !strcmp(row_value(ROW_STOP), "50"), "58.4b2 Points to 50, Refine kept: %02X %s", S.aopt, row_value(ROW_STOP));
+    DECODE_MENU.change(ROW_STOP, 1);
+    CHECK(S.aopt == 4 && !strcmp(row_value(ROW_STOP), "5"), "58.4b2 Points round to 5: %02X", S.aopt);
+    DECODE_MENU.change(ROW_SOURCE, -1);
+    CHECK(S.aopt == 0, "58.4b2 Refine Off: %02X", S.aopt);
+    set("OPT 5");
+    CHECK(S.aopt == 5, "58.4b2 OPT 5 = 10 a decade with Refine: %02X", S.aopt);
+    set("OPT 0");
+    /* 58.4c up with the marker on: a sweep of the decade around it; down: Start .. Stop again. Not before the question
+     * was answered, not without a marker, and never the channel's V/div */
+    memset(b, 0, sizeof *b);
+    b->valid = 1;
+    b->n = b->cur = 21;
+    b->ppd = 10;
+    b->f0 = 6;
+    b->f1 = 12;
+    n_keys = 0;
+    menu_pass(11, 30);
+    menu_pass(0, 200);
+    CHECK(!S.hunt && n_keys == 0, "58.4c up without a marker: hunt %u, %u stock calls", S.hunt, n_keys);
+    menu_pass(2, 30);
+    display_pass();
+    CHECK(any_drawn("M 10.00kHz 0.0dB 0.0deg  Up:zoom"), "58.4c the marker's line names the zoom");
+    menu_pass(11, 30);
+    CHECK(S.hunt && b->on && b->n == 51 && b->ppd == 50 && fabsf(b->fa - 3162.3f) < 1.0f, "58.4c up: the zoomed sweep, %u points from %f", b->n, b->fa);
+    menu_pass(1, 30);                                    /* Stop */
+    menu_pass(0, 200);
+    b->cur = b->n;                                       /* (as if it had run to its end) */
+    CHECK(ana_bode_zoomed(b), "58.4c a zoomed sweep is shown");
+    menu_pass(12, 30);
+    CHECK(S.hunt && b->n == 21 && b->fa == 0.0f, "58.4c down: Start .. Stop again, %u points", b->n);
+    menu_pass(1, 30);
+    menu_pass(0, 200);
+    CHECK(n_keys == 0, "58.4c up / down reached the stock handler: %u", n_keys);
+    /* 58.5 a stock list over it (Trigger), and Back: first the list, then the screen */
+    menu_pass(17, 30);
+    display_pass();
+    CHECK(sm_shown(&S.menu) == SM_TRIGGER && any_drawn("TRIGGER"), "58.5 the Trigger list over the plot");
+    menu_pass(8, 30);
+    CHECK(!sm_shown(&S.menu) && decode_plot() == 2, "58.5 Back closed the list only");
+    n_keys = 0;
+    menu_pass(8, 30);
+    CHECK(decode_plot() == 0 && n_keys == 0 && !plot_on(), "58.5 Back leaves the screen: plot %d, %u stock calls", decode_plot(), n_keys);
+    display_pass();
+    CHECK(!text_anywhere("Marker"), "58.5 the scope screen again");
+    /* 58.6 another Mode chosen while it is on: the scope screen again; and not in multimeter mode */
+    decode_plot_set(2);
+    set("PROTO FFT");
+    decode_task(2);
+    CHECK(decode_plot() == 0, "58.6 Mode FFT: plot %d", decode_plot());
+    decode_plot_set(2);
+    f_mode = 2;
+    CHECK(!plot_on(), "58.6 the plot in multimeter mode");
+    f_mode = 0;
+    /* 58.8 the FFT screen: the spectrum of the last run, its scales, the peaks' numbers, the marker, its three rows */
+    {
+        ana_t *a = (ana_t *)ANA;
+        decode_plot_set(1);
+        CHECK(decode_plot() == 1 && S.proto == M_FFT && plot_on(), "58.8 the FFT screen: plot %d, mode %u", decode_plot(), S.proto);
+        display_pass();
+        CHECK(text_anywhere("Run") && text_anywhere("0") && text_anywhere("-80") && !text_anywhere("180"), "58.8 nothing run yet: the dB scale only");
+        memset(a, 0, sizeof *a);
+        a->valid = 1;
+        a->runs = 1;
+        a->rate = 250000;
+        for (unsigned k = 0; k < FP_COLS; k++)
+            a->spec[k] = 130;                            /* a floor at -65 dB */
+        a->spec[6] = 4;                                  /* a peak of -2 dB in column 6: 5.7 .. 6.7 kHz */
+        a->spec[19] = 56;                                /* and one of -28 dB */
+        a->peak_f = 6177.0f;
+        a->peak_db = -1.9f;
+        a->thd = 5.5f;
+        a->pkf[0] = 6177.0f;
+        a->pkdb[0] = -1.9f;
+        a->pkf[1] = 18520.0f;
+        a->pkdb[1] = -27.9f;
+        S.status = ST_OK;
+        display_pass();
+        CHECK(text_anywhere("0") && text_anywhere("31.2k") && text_anywhere("62.5k") && text_anywhere("93.7k") && text_anywhere("125k"), "58.8 the frequency labels");
+        CHECK(text_anywhere("-10") && text_anywhere("-80") && text_anywhere("1") && text_anywhere("2"), "58.8 the dB scale and the peaks' numbers");
+        CHECK(any_drawn("peak 6.177kHz -1.9dB  THD 5.5%"), "58.8 the line under the plot");
+        {
+            unsigned floor = 0, peak = 0, runs = 0, prev = 99;
+            for (int x = 30; x <= 292; x++)
+                floor += fb_pixel(fb, x, 24 + 65 * 18 / 10) == 5;
+            for (int y = 24; y < 60; y++)
+                peak += fb_pixel(fb, 30 + 12, y) == 5;
+            CHECK(floor > 200 && peak > 20, "58.8 the spectrum: %u floor pixels, %u on the peak", floor, peak);
+            for (int y = 0; y < 240; y++)
+                for (int x = 0; x < 320; x++) {
+                    unsigned v = (unsigned)fb_pixel(fb, x, y);
+                    runs += v != prev;
+                    prev = v;
+                }
+            printf("  the FFT screen: %u colour runs\n", runs);
+            CHECK(runs < 4000, "58.8 %u colour runs", runs);
+        }
+        menu_pass(2, 30);                                /* Marker: on the highest column */
+        display_pass();
+        CHECK(a->spec[FP_COLS] == 7 && any_drawn("M 6.20kHz -2.0dB"), "58.8 the marker: column %u", a->spec[FP_COLS]);
+        menu_pass(14, 30);
+        menu_pass(0, 200);
+        CHECK(a->spec[FP_COLS] == 8, "58.8 right: %u", a->spec[FP_COLS]);
+        menu_pass(2, 30);
+        CHECK(a->spec[FP_COLS] == 0, "58.8 Marker off");
+        DECODE_MENU.change(ROW_BAUD, 1);                 /* Scale: 10 -> 5 dB a division */
+        display_pass();
+        CHECK(!strcmp(row_value(ROW_BAUD), "5dB/div") && text_anywhere("-5") && text_anywhere("-40") && !text_anywhere("-80"), "58.8 Scale 5 dB: %s", row_value(ROW_BAUD));
+        DECODE_MENU.change(ROW_BAUD, 1);
+        CHECK(!strcmp(row_value(ROW_BAUD), "20dB/div"), "58.8 Scale 20 dB: %s", row_value(ROW_BAUD));
+        DECODE_MENU.change(ROW_BAUD, 1);
+        DECODE_MENU.change(ROW_FORMAT, 1);               /* Window: the three, the other bits kept */
+        DECODE_MENU.change(ROW_STOP, 1);
+        CHECK(!strcmp(row_value(ROW_FORMAT), "Rect") && !strcmp(row_value(ROW_STOP), "4") && !strcmp(row_value(ROW_BAUD), "10dB/div") && S.aopt == 0x11,
+              "58.8 Window %s, Average %s, option %02X", row_value(ROW_FORMAT), row_value(ROW_STOP), S.aopt);
+        CHECK(!strcmp(DECODE_MENU.label(ROW_BAUD), "Scale") && !strcmp(DECODE_MENU.label(ROW_FORMAT), "Window") && !strcmp(DECODE_MENU.label(ROW_STOP), "Average"), "58.8 the rows' names");
+        DECODE_MENU.change(ROW_STOP, 1);
+        DECODE_MENU.change(ROW_STOP, 1);
+        DECODE_MENU.change(ROW_FORMAT, -1);
+        CHECK(S.aopt == 0, "58.8 back to Hann, no average: %02X", S.aopt);
+        menu_pass(1, 30);                                /* Run: every capture until Stop, no question */
+        CHECK(S.hunt, "58.8 Run starts the FFT of every capture");
+        menu_pass(1, 30);
+        CHECK(!S.hunt, "58.8 Stop");
+        n_keys = 0;
+        menu_pass(8, 30);
+        CHECK(decode_plot() == 0 && n_keys == 0, "58.8 Back leaves the FFT screen");
+        decode_plot_set(2);
+    }
+    /* 58.7 Strips: the same picture */
+    strips_set(1);
+    memset(b, 0, sizeof *b);
+    {
+        int seen = 0;
+        for (int k = 0; k < 12; k++) {                   /* (a strip frame takes a few passes) */
+            PASS();
+            seen |= text_anywhere("Run") && text_anywhere("100Hz");
+        }
+        CHECK(seen, "58.7 the plot with Strips");
+        bode_set_put(0, 19);                                  /* Start 20 MHz, over the Stop: an axis all the same, inside the table */
+        PASS();
+        display_pass();
+        bode_set_put(0, BODE_F0_DEFAULT);
+    }
+    strips_set(0);
+    decode_plot_set(0);
+    set("PROTO DMX");
+}
+
 static void section55(void)
 {
     static char rep[20000];
