@@ -280,6 +280,7 @@ the letters `:DECode?` answers. `has` names what the build can do; ask for a nam
 | `lowrate` | DMX at 1 and 2 samples a bit |
 | `rows` | `:DECode? R` |
 | `flash` | `:MEMory? F`, the flash backup (since 29359584; `:MEMory? F` itself came with 29354375) |
+| `files` | `:MEMory? D`, a file of the scope's drive |
 
 New builds add names; ignore the ones you do not know.
 
@@ -314,6 +315,7 @@ rows changes nothing on the scope.
 | `:MEMory?` | Framed: n, then n signed 8-bit samples of the chosen channel (n = 4,000 or 8,000, the memory depth); after `BOTH`, 2n, then n pairs CH1, CH2. USB only | every release |
 | `:MEMory? W <start> <count>` | Experimental. Framed: 2 × count, then count pairs CH1, CH2 straight from the capture memory, from sample `start` on (counted from the record's first sample, -32768 to 32767, negative = before it), count = 1 to 32768. Not limited to the record. Anything else behind `W` gets the length 0 | every release |
 | `:MEMory? F <start> <count>` | Framed: count, then count bytes of the scope's internal flash (the chip's 512 KB at 0x08000000: OWON's bootloader, the program, the settings, the factory calibration) from byte `start` on, decimal; count = 1 to 32768, all within the 512 KB, else the length 0. Read only. In any mode, running or not; not in safe mode. `tools/usb_backup.py` reads the whole flash with it | 29354375 |
+| `:MEMory? D <piece> <name>` | Framed: the bytes of the file `<name>` on the scope's drive from byte `piece` × 32768 on, at most 32768 of them. Ask for piece 0, 1, 2 ... until a piece is shorter than 32768 (a file whose size is a multiple of 32768 ends with a piece of the length 0). The length is 0 when there is no such file. `<name>` is a plain 8.3 name in the drive's root: letters, digits, `_` and one dot (`wave1.csv`, `image1.bmp`, `DMM.TXT`); anything else gets the length 0. Read only. In any mode, running or not; not while the scope logs to a file, not in safe mode. `tools/usb_file.py` fetches a file with it | 29977833 |
 
 The length is 0, and no samples follow, while the scope runs or hunts, and outside scope mode: stop the capture
 first (`:RUNNing STOP`, or Run/Stop). The whole transfer may take up to 2 s (`W`: up to 4 s for a long window).

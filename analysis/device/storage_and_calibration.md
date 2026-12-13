@@ -816,8 +816,8 @@ from 0x10B1 on (dump).
    writes.
 6. Timestamps are 0 (get_fattime stub). The JEDEC check expects a Macronix ID.
 7. The trigger-table index can reach 36 / 37 and read the next table (FUN_08039D7C bounds).
-8. CSV export does 2 dummy FIFO reads per 600-sample chunk; whether samples are lost is open
-   (NOTES).
+8. CSV export does 2 dummy FIFO reads per 600-sample chunk, and each loses two samples: measured on the
+   scope 2026-12-13 (analysis/csv_bug; NOTES "The wave file"). Fixed in the patch from build 29977833.
 
 ## 9. Open questions
 - Do the stale-looking entries in trigger tables 3 / 4 (0x2000238C / 0x2000241C) get selected at

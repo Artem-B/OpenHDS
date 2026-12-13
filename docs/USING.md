@@ -42,6 +42,33 @@ Brightness, Backlight, Menu time and Shutdown time are the scope's own settings.
 | Screen memory | Full, or Strips: draws the scope screen in strips to free 28 KB of memory |
 | Grid | How bright the grid of the plot is |
 
+## Saving a waveform to a file
+
+**Save** > **File type** Wave > **Save file** writes the stopped capture of the **Wave source** channel to
+`wave1.csv` ... `wave4.csv` on the scope's drive (the **File name** row picks which): a few lines about the capture,
+then one row per sample, `index,volts`.
+
+Since build 29977833 the file holds the capture as it was taken:
+
+- **No sample is missing.** OWON's own export loses two samples at every 600th row (sample 600 and 601, 1200 and
+  1201 and so on), so a sine saved with it shows a small jump every 600 rows and reads about 0.3 % too high in
+  frequency. Measured on an HDS2202S: 28 samples were missing from an 8K file.
+- **3968 rows at 4K, 7968 at 8K**, not 4000 and 8000. The last 32 samples of the scope's memory are not part of
+  the capture (they are left over from an earlier one), and OWON's export wrote them into the file as if they were.
+- A stopped screen shows the same part of the capture after the save as before it.
+
+To get the file onto the PC, either switch **System** > **USB** to MSC (the scope becomes a USB drive, and takes no
+commands meanwhile), or leave it as it is and fetch the file over USB:
+
+```
+python tools/usb_file.py wave1.csv
+```
+
+That reads any file in the drive's root (`image1.bmp`, `DMM.TXT`, `DECODE.TXT` ...) and changes nothing on the scope
+([SCPI.md](SCPI.md): `:MEMory? D`).
+
+In safe mode (Back held while switching on) the file is OWON's own export.
+
 **Service** holds the four actions that can't be undone. Each needs two presses of **right** on its row, the
 second within 4 seconds, and only keys on the scope itself count, not keys sent over USB. OWON's own confirmation
 follows for the three that have one. They work in scope mode only.

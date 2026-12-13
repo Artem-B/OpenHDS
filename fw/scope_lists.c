@@ -1399,6 +1399,13 @@ int sm_run_pending(menu_state_t *st)
         P.mode = PM_KEY;
         fw_display(1);
         fw_wave_save(FW_WAVE_NAME, FW_WAVE_SRC == 1);
+        /* The save read the whole record and, stopped, the stock routine leaves that read's window in the FPGA: the
+         * stopped screen then shows the record's first samples. Put the display window back, as decode_ui.c
+         * readout_done does (step 59). A running scope was re-armed by the stock routine. */
+        if (fw_is_stopped()) {
+            fw_acq_apply(1);
+            fw_redraw_wave();
+        }
         break;
     case A_SETUP:
         FW_SETUP_SLOT = (uint8_t)pick4(FW_SETUP_SLOT);

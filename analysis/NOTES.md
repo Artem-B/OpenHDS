@@ -125,7 +125,7 @@ fpga_write(0x3A, 1); fpga_wait(0x3B);      // request, wait ready
 loop 600 at a time: FUN_0803FE94(ch, idx, n) -> buffer 1 (0x2000C1D2)   // ignores idx: FIFO streams
 fpga_write(0x39, 0); fpga_write(0x4D, 1);  // leave readout mode, release
 ```
-`FUN_0803FE94` does 2 dummy FIFO reads per 600-chunk — unverified whether that drops samples.
+`FUN_0803FE94` does 2 dummy FIFO reads per 600-chunk: each drops two samples (measured 2026-12-13, "The wave file" below).
 Check by exporting CSV on the scope and comparing it with a `uart_decode.py packet` stream.
 No SCPI command exposes deep memory (`:DATa:WAVe` has only `SCReen`).
 An on-device decoder doesn't need `FUN_0803FE94` or the 600-sample buffer: after the window setup it
@@ -1427,3 +1427,32 @@ data streamed from the FPGA to the MCU. Earlier answer from the code alone (anal
   rolling record - use the threshold), X 500..512 (the roll threshold), fp= in the report.
 - A side finding that still wants an explanation: forcing the roll flag alone (X 411) at 25 kSa/s left
   most of the record standing still; and the first read of a series sits differently in the ring.
+
+### The wave file (Save > File > Wave): the stock export loses samples, measured and fixed (2026-12-13/14, analysis/csv_bug)
+Asked by the user after two EEVblog posts (stock V2.5.1 on an HDS2202S, and an HDS242S): 2 samples missing every 600, the
+file's last 38 / 48 rows stale. Our Strips-mode writer (fw/wave_csv.c) copied the stock read byte for byte, so it had it too.
+- Measured on the scope (build 29930842; a 25 kHz sine from the generator at 1 MSa/s, 8K; the file against `:MEMory?` of the
+  same stopped capture; run1.py, compare.py): file row i = record sample i + 2 up to row 599, + 4 from 600 ... + 28 from 7800,
+  and the last 43 rows are no part of the capture. Cause in the code: FUN_0803FE94 throws two samples away before EVERY piece
+  of 600 (and pops the one channel's FIFO register alone). The stale end is the record's own (REC_TAIL), pulled forward by 28.
+- Fixed (build 29977833, fw/build/step73): csv_stream reads the stock caller's one request with two throwaway pairs once and
+  both registers in turn, and stops 32 samples before the memory's end: 3968 / 7968 rows. With strips off too (the stock
+  routine only in safe mode). scope_lists.c puts the display window back after the save (the stopped screen showed the
+  record's first samples: a stock flaw). On the scope: 24 saves of 24 one unbroken sine to the last row (8K / 4K, CH1 / CH2,
+  half without any USB read before; run6.py, selfcheck.py, run9_out.txt); against `:MEMory?`: row i = sample i + 2, 0 rows
+  different. Emulator: tools/emu/tests/csv_rows.py (red on the old build).
+- A LESSON ABOUT THE FPGA'S READOUT MODE. Two builds that left readout mode and entered it again from the CSV writer (0x39 = 0,
+  0x4D = 1, 0x39 = 1 within microseconds, then 2 ms, wait 0x4E, window, request) wrote the record from sample 312 on, with 280
+  stale rows at the end, in EVERY save (29973865: 4 of 4; 29976416: 24 of 24 and 4 of 4 after a second install; reading the
+  caller's request to its end first changed nothing). Three bench builds with the same register sequence beside other code
+  were right in every save (16 of 16), and the bus traffic of a bad and a good build is identical in the emulator
+  (emu_trace.py). So whether the FPGA takes a re-entry that follows the exit at once hangs on instruction-level timing; a
+  build is all good or all bad. This is the "read of one register alone" picture of 2026-12-01 (from sample 312 on), and it
+  says that picture is "not in readout mode", not "one register": the stock export pops one register alone and starts at
+  sample 2. Rule: never leave and re-enter readout mode back to back; keep the mode that is there, or leave time between.
+  `:MEMory?` is not affected (its entry comes long after the last exit, and has the 2 ms).
+- `:MEMory?` is no perfect reference: in the runs one read pair came back 310 samples off and two a sample off (the known
+  faults); selfcheck.py judges a file by itself (phase steps and the amplitude's end) and needs no reference.
+- New for the tests, and kept: `:MEMory? D <piece> <name>` reads a file of the drive over USB in pieces of 32768 bytes
+  (pieces, because the stock command queue drops a line of more than 35 characters); tools/usb_file.py; capability `files`.
+  Stock f_read is 0x08038372 (A08: 0x080387A2 by the neighbours' offset, not checked on an A08 image run).

@@ -85,8 +85,12 @@ More in the short [disclaimer](#disclaimer).
   use the scope, with a MULTIMETER list (Measure key, first row) for its function, input, range, hold and REL.
 - **Safe mode**: hold Back while switching on and the patch stays off until the next power-off.
 - **Safer over USB**: a malformed command no longer switches the scope off; the scope says what it has
-  (`:DECode? C`), lists its menus' rows (`:DECode? R`), backs up its whole flash without a probe (`:MEMory? F`), and
-  plays a waveform from the PC in its generator (`:DECode GEN L`). [docs/SCPI.md](docs/SCPI.md).
+  (`:DECode? C`), lists its menus' rows (`:DECode? R`), backs up its whole flash without a probe (`:MEMory? F`),
+  hands over a file of its drive without becoming a USB drive (`:MEMory? D`, `tools/usb_file.py`), and plays a
+  waveform from the PC in its generator (`:DECode GEN L`). [docs/SCPI.md](docs/SCPI.md).
+- **A saved waveform file that holds the capture**: OWON's export to `wave1.csv` loses two samples at every 600th
+  row and ends in rows that are not part of the capture. OpenHDS writes every sample and stops where the capture
+  ends ([docs/USING.md](docs/USING.md#saving-a-waveform-to-a-file)).
 
 How to use all of this on the scope: [docs/USING.md](docs/USING.md).
 

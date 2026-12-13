@@ -65,6 +65,7 @@
 #define FW_API_H
 static uint32_t f_scpi_spare;                            /* 0x20001934: a word of the stock .bss that the stock firmware never uses */
 #define FW_SCPI_SPARE     (f_scpi_spare)
+#define FA_READ           0x01
 #define FA_WRITE          0x02
 #define FA_OPEN_ALWAYS    0x10
 #define FA_CREATE_ALWAYS  0x08
@@ -358,9 +359,33 @@ static int theme_file_slot(const char *name)              /* 0..7 for "1:/THEMEn
 {
     return !strncmp(name, "1:/THEME", 8) && name[8] >= '1' && name[8] <= '8' && !strcmp(name + 9, ".TXT") ? name[8] - '1' : -1;
 }
+/* A file of the drive for `:MEMory? D` (section 59): its name on the drive (upper case), its bytes, where the next read
+ * starts; how often it was opened for reading and closed, and with which mode a file was last opened */
+static char drive_name[24];
+static uint8_t drive_file[100000];
+static uint32_t drive_size, drive_pos;
+static unsigned n_drive_open, n_drive_close, n_drive_miss;
+static int drive_open, drive_mode;
 static int f_open(void *f, const char *name, int mode)
 {
     (void)f;
+    if (mode == FA_READ) {
+        char up[24];
+        unsigned k = 0;
+        for (; name[k] && k < sizeof up - 1; k++)
+            up[k] = (char)(name[k] >= 'a' && name[k] <= 'z' ? name[k] - 32 : name[k]);
+        up[k] = 0;
+        drive_mode = mode;
+        if (strncmp(up, "1:/", 3) || strcmp(up + 3, drive_name)) {
+            n_drive_miss++;
+            return 4;                                    /* FR_NO_FILE */
+        }
+        n_drive_open++;
+        drive_open = 1;
+        drive_pos = 0;
+        fil[0] = 0x2000C7DC; ((uint8_t *)fil)[6] = FA_READ; fil[3] = drive_size;
+        return 0;
+    }
     if (!strcmp(name, "1:/METER.TXT")) {
         if (!(mode & FA_CREATE_ALWAYS) || !(mode & FA_WRITE))
             printf("FAIL the settings file opened with mode %02X\n", mode);
@@ -388,7 +413,21 @@ static int f_open(void *f, const char *name, int mode)
     fil[0] = 0x2000C7DC; ((uint8_t *)fil)[6] = FA_WRITE; fil[4] = 2; fil[7] = 3;
     return 0;
 }
-static int f_lseek(void *f, uint32_t o) { (void)f; (void)o; return 0; }
+static int f_lseek(void *f, uint32_t o) { (void)f; if (drive_open) drive_pos = o; return 0; }
+static int f_rd(void *f, void *b, unsigned n, unsigned *br)
+{
+    (void)f;
+    if (!drive_open) {
+        *br = 0;
+        return 9;                                        /* FR_INVALID_OBJECT */
+    }
+    if (drive_pos + n > drive_size)
+        n = drive_pos > drive_size ? 0 : drive_size - drive_pos;
+    memcpy(b, drive_file + drive_pos, n);
+    drive_pos += n;
+    *br = n;
+    return 0;
+}
 static int f_wr(void *f, const void *b, unsigned n, unsigned *bw)
 {
     (void)f;
@@ -423,6 +462,12 @@ static int f_sync(void *f) { (void)f; n_log_sync++; return 0; }
 static int f_close(void *f)
 {
     (void)f;
+    if (drive_open) {
+        drive_open = 0;
+        n_drive_close++;
+        fil[0] = 0;
+        return 0;
+    }
     if (meter_open)
         meter_open = 0;
     else if (theme_open >= 0)
@@ -1539,6 +1584,7 @@ static void f_settings_save(void);                       /* (below the sources: 
 #define fw_uart0_putc      f_putc
 #define fw_f_open          f_open
 #define fw_f_lseek         f_lseek
+#define fw_f_read          f_rd
 #define fw_f_write         f_wr
 #define fw_f_sync          f_sync
 #define fw_f_close         f_close
@@ -2892,6 +2938,7 @@ static void section53(void);
 static void section54(void);
 static void section55(void);
 static void section58(void);
+static void section59(void);
 static int report_of(const char *path, int strips);
 
 /* test_ui                              every test
@@ -6284,6 +6331,21 @@ int main(int argc, char **argv)
         CHECK(f_wave_name == 0, "wave save with a bad name byte: %d", f_wave_name);
         CALLS("display(1) wave_save(0,1) ", "wave save with a bad name byte called '%s'", calls);
         msg_off();
+        /* step 59: the save reads the whole record, and the stock routine leaves the read's window in the FPGA when the
+         * scope is stopped: the stopped screen then showed the record's first samples. The display window is put back
+         * (as after every read of ours); a running scope is left to the stock routine, which re-arms it itself. */
+        for (int stopped = 1; stopped >= 0; stopped--) {
+            unsigned was = f_stopped;
+            f_stopped = (uint8_t)stopped;
+            menu_pass(10, 30);
+            S.menu.sel = 4;
+            n_acq_apply = 0;
+            menu_pass(14, 30);
+            CHECK(n_acq_apply == (unsigned)stopped, "59.10 wave save, %s: the display window was put back %u times", stopped ? "stopped" : "running", n_acq_apply);
+            CALLS("display(1) wave_save(0,1) ", "59.10 wave save called '%s'", calls);
+            msg_off();
+            f_stopped = (uint8_t)was;
+        }
         f_file_type = 1;                                 /* an image: the stock sequence - a frame without the menu, the picture, "Image saved" */
         f_image_name = 1;
         menu_pass(10, 30);
@@ -10959,6 +11021,7 @@ int main(int argc, char **argv)
     section54();
     section55();
     section58();
+    section59();
     CHECK(!n_skewed, "%u samples were read from one FIFO register alone (the skewed record)", n_skewed);
 
     printf(failures ?"%d FAILURES\n" : "all passed\n", failures);
@@ -17461,6 +17524,113 @@ static void section49(void)
         mem_query_arg("F 0 64", -1);
         CHECK(host_n == 4 && rx_len() == 0, "49.4 safe mode: %u received, length %u", host_n, rx_len());
         S.magic = m;
+    }
+}
+
+/* ---- section 59: a file of the scope's drive over USB, read only (step 59) -----------------------------------------
+ * `:MEMory? D <piece> <name>`: the length (u32), then the file's bytes from <piece> x 32768 on, at most 32768: fewer in
+ * the last piece, the length 0 when there is no such file, nothing that far in, or the request is malformed. <name> is a
+ * plain 8.3 name: letters, digits, '_' and one dot. The file is opened for reading only and closed again. Not while a log
+ * file is open (the firmware has one file object), not in safe mode. So a wave file or a screenshot can be fetched
+ * without making the scope a drive. */
+static int drive_is(uint32_t start, uint32_t count)
+{
+    if (host_n != 4 + count || rx_len() != count)
+        return 0;
+    return !memcmp(host_rx + 4, drive_file + start, count);
+}
+
+static void section59(void)
+{
+    printf("section 59\n");
+    for (uint32_t k = 0; k < sizeof drive_file; k++)
+        drive_file[k] = (uint8_t)(k * 13u + (k >> 7) + 1u);
+    drive_size = 99990;
+    snprintf(drive_name, sizeof drive_name, "WAVE4.CSV");
+    f_mode = 0;
+    f_stopped = 1;
+    n_drive_open = n_drive_close = 0;
+    mem_query_arg("D 0 wave4.csv", -1);
+    CHECK(drive_is(0, 32768) && data_packets_full() && n_drive_open == 1 && n_drive_close == 1 && drive_mode == FA_READ,
+          "59.1 the first piece: %u received, length %u, %u opens, %u closes, mode %02X", host_n, rx_len(), n_drive_open, n_drive_close, drive_mode);
+    mem_query_arg("D 2 WAVE4.CSV", -1);
+    CHECK(drive_is(65536, 32768), "59.1 the third piece: %u received, length %u", host_n, rx_len());
+    mem_query_arg("D 3 wave4.csv", -1);                  /* the file ends first: what is left */
+    CHECK(drive_is(98304, 99990 - 98304), "59.2 the file's end: %u received, length %u", host_n, rx_len());
+    drive_size = 65537;
+    mem_query_arg("D 2 wave4.csv", -1);
+    CHECK(drive_is(65536, 1), "59.2 a last piece of one byte: %u received, length %u", host_n, rx_len());
+    drive_size = 65536;                                  /* a multiple of the piece: the piece behind it has the length 0 */
+    {
+        static const char *const none[] = {"D 2 wave4.csv", "D 9 wave4.csv", "D 999 wave4.csv", "D 0 wave5.csv"};
+        unsigned wrong = 0, closes = n_drive_close, opens = n_drive_open;
+        for (unsigned k = 0; k < 4; k++) {
+            mem_query_arg(none[k], -1);
+            wrong += host_n != 4 || rx_len() != 0;
+        }
+        CHECK(!wrong && n_drive_close - closes == n_drive_open - opens && n_drive_open - opens == 3,
+              "59.3 nothing there: %u of 4 not answered with the length 0; %u opens, %u closes", wrong, n_drive_open - opens, n_drive_close - closes);
+    }
+    drive_size = 99990;
+    {
+        static const char *const bad[] = {"D", "D 0", "D wave4.csv", "D -1 wave4.csv", "D 0 ../wave4.csv", "D 0 1:/wave4.csv", "D 0 a/wave4.csv", "D 0 a\\b.csv",
+                                          "D 0 wave4.csv x", "D 0 wave4..csv", "D 0 .csv", "D 0 waveform4.csv", "D 0 wave4.csvx", "D 0 wave4.", "D 0 wa*e4.csv",
+                                          "D 0 wave?.csv", "D 0x wave4.csv", "D 0  ", "D 0 0:wave4.csv", "D 1000 wave4.csv", "D 0 64 wave4.csv"};
+        unsigned wrong = 0, opens = n_drive_open, miss = n_drive_miss;
+        for (unsigned k = 0; k < sizeof bad / sizeof bad[0]; k++) {
+            mem_query_arg(bad[k], -1);
+            if (host_n != 4 || rx_len() != 0) {
+                printf("  59.4 '%s': %u bytes, length %u\n", bad[k], host_n, rx_len());
+                wrong++;
+            }
+        }
+        CHECK(!wrong && n_drive_open == opens && n_drive_miss == miss, "59.4 %u malformed requests not answered with the length 0; %u files opened, %u looked for", wrong,
+              n_drive_open - opens, n_drive_miss - miss);
+    }
+    drive_size = 500;
+    snprintf(drive_name, sizeof drive_name, "IMAGE1.BMP");
+    mem_query_arg("D 0 image1.bmp", -1);
+    CHECK(drive_is(0, 500), "59.5 image1.bmp: %u received, length %u", host_n, rx_len());
+    snprintf(drive_name, sizeof drive_name, "ABCDEFGH.TXT");   /* 8 + 3 */
+    mem_query_arg("D 0 abcdefgh.txt", -1);
+    CHECK(drive_is(0, 500), "59.5 abcdefgh.txt: %u received, length %u", host_n, rx_len());
+    snprintf(drive_name, sizeof drive_name, "NOTES_1");        /* no dot */
+    mem_query_arg("D 0 notes_1", -1);
+    CHECK(drive_is(0, 500), "59.5 a name without a dot: %u received, length %u", host_n, rx_len());
+    snprintf(drive_name, sizeof drive_name, "WAVE4.CSV");
+    drive_size = 99990;
+    f_stopped = 0;                                       /* running, and in multimeter mode: all the same */
+    f_mode = 2;
+    mem_query_arg("D 3 wave4.csv", -1);
+    CHECK(drive_is(98304, 1686), "59.6 running, multimeter mode: %u received, length %u", host_n, rx_len());
+    f_mode = 0;
+    f_stopped = 1;
+    {
+        unsigned opens = n_drive_open;                   /* a log file is open: the one file object is the log's */
+        S.log_open = 1;
+        mem_query_arg("D 0 wave4.csv", -1);
+        CHECK(host_n == 4 && rx_len() == 0 && n_drive_open == opens, "59.7 while a log is open: %u received, length %u, %u opens", host_n, rx_len(), n_drive_open - opens);
+        S.log_open = 0;
+        f_usb_hid = 0;                                   /* (the scope as a drive takes no commands; if one came, nothing) */
+        mem_query_arg("D 0 wave4.csv", -1);
+        CHECK(host_n == 4 && rx_len() == 0 && n_drive_open == opens, "59.7 as a drive: %u received, length %u, %u opens", host_n, rx_len(), n_drive_open - opens);
+        f_usb_hid = 1;
+        uint32_t m = S.magic;                            /* safe mode */
+        S.magic = MAGIC_SAFE;
+        mem_query_arg("D 0 wave4.csv", -1);
+        CHECK(host_n == 4 && rx_len() == 0 && n_drive_open == opens, "59.7 safe mode: %u received, length %u", host_n, rx_len());
+        S.magic = m;
+    }
+    {
+        unsigned closes = n_drive_close, opens = n_drive_open;   /* the host stops reading: the file is closed all the same */
+        mem_query_arg("D 0 wave4.csv", 3);
+        CHECK(n_drive_open == opens + 1 && n_drive_close == closes + 1 && !drive_open, "59.8 the host stops reading: %u opens, %u closes", n_drive_open - opens,
+              n_drive_close - closes);
+    }
+    {
+        static char rep[8000];
+        snprintf(rep, sizeof rep, "%s", query("C"));
+        CHECK(strstr(rep, ",plot,bode,files") != 0, "59.9 the capability 'files': %s", rep);
     }
 }
 

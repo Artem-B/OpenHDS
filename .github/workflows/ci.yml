@@ -112,6 +112,9 @@ jobs:
       - name: test_usb_backup (the flash backup's checks, against a stand-in for the scope)
         working-directory: tools
         run: python -B test_usb_backup.py
+      - name: test_usb_file (a file of the scope's drive over USB, against a stand-in for the scope)
+        working-directory: tools
+        run: python -B test_usb_file.py
       - name: test_mcu_backup (the probe backup reads the whole flash, 512 KB or 1 MB; a stand-in for the probe program)
         working-directory: tools
         run: python -B test_mcu_backup.py

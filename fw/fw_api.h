@@ -66,9 +66,11 @@
 /* FatFs R0.10 (analysis/device/storage_and_calibration.md); return 0 = FR_OK */
 #define fw_f_open         FW_FN(0x080381FC, int (*)(void *, const char *, int))
 #define fw_f_lseek        FW_FN(0x08037820, int (*)(void *, uint32_t))
+#define fw_f_read         FW_FN(0x08038372, int (*)(void *, void *, unsigned, unsigned *))
 #define fw_f_write        FW_FN(0x08038698, int (*)(void *, const void *, unsigned, unsigned *))
 #define fw_f_sync         FW_FN(0x08038542, int (*)(void *))
 #define fw_f_close        FW_FN(0x08037800, int (*)(void *))
+#define FA_READ           0x01
 #define FA_WRITE          0x02
 #define FA_OPEN_ALWAYS    0x10
 #define FA_CREATE_ALWAYS  0x08                              /* (FatFs: a new, empty file, the old one gone) */

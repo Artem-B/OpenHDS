@@ -295,6 +295,10 @@ static int safe_mode(void)
 {
     return S.magic == MAGIC_SAFE || S.magic == MAGIC_SAFE_UPDATE || S.magic == MAGIC_SAFE_REBOOT;
 }
+int csv_safe(void)                                /* wave_csv.c: the stock export in safe mode */
+{
+    return safe_mode();
+}
 
 /* code that need not be near the rest goes to the fourth flash region (link.ld), which has room */
 #ifdef __arm__
@@ -3837,7 +3841,7 @@ static __attribute__((noinline)) void sensor_report(void)
 /* (2026-12-13) "plot": the FFT and Bode screens; "bode": Mode = Bode (`:DECode PROTO BODE`), which is NOT in `modes=`:
  * a program that offers every mode of that list with a Run beside it would start a sweep, and the sweep switches the
  * generator's output on (over USB at once, without the screen's notice). */
-#define CAPS_HAS "strips,lane,plog,themes,sensors,scope,meter,hv,keypad,guard,glitch,dmxtimes,lowrate,rows,flash,plot,bode"
+#define CAPS_HAS "strips,lane,plog,themes,sensors,scope,meter,hv,keypad,guard,glitch,dmxtimes,lowrate,rows,flash,plot,bode,files"
 static __attribute__((noinline)) void caps_report(void)
 {
     struct reply r;
@@ -4289,6 +4293,65 @@ static __attribute__((noinline)) void flash_send(const char *w)
         usb_taken();                              /* the last packet: gone before anything else is sent */
 }
 
+/* `:MEMory? D <piece> <name>` (step 59): a file of the scope's drive without making the scope a drive (as one it takes
+ * no commands). The length (u32), then the file's bytes from <piece> x 32768 on, at most 32768 of them: fewer in the
+ * file's last piece; the length 0 when there is no such file, nothing that far in, or the request is malformed (a
+ * file whose size is a multiple of 32768 ends with a piece of the length 0). Pieces and not bytes, because the stock
+ * command queue drops a line of more than 35 characters. <name> is a plain 8.3 name (letters, digits, '_', one dot): no
+ * path, no drive, no wildcard, so nothing but a file in the root of drive 1 is opened, and for reading only. Through
+ * the stock firmware's one file object: not while a log holds it (S.log_open), not as a drive. Any mode, running or
+ * stopped; not in safe mode (scpi_memory answers 0 there first). */
+#define FILE_PIECE 32768u
+static __attribute__((noinline)) void file_send(const char *w)
+{
+    struct usb_sink u;
+    char path[16] = "1:/";
+    unsigned got, k = 0, dot = 0, ext = 0;
+    uint32_t len = 0;
+    int a;
+    w = word2(w);
+    a = arg_num(&w, 3);
+    if (a >= 0 && *w == ' ') {
+        while (*w == ' ')
+            w++;
+        for (; w[k]; k++) {
+            int ch = w[k] | 0x20;
+            if (w[k] == '.' && !dot && k)
+                dot = 1;
+            else if (!((ch >= 'a' && ch <= 'z') || (w[k] >= '0' && w[k] <= '9') || w[k] == '_') || (dot ? ++ext > 3 : k >= 8))
+                break;
+            path[3 + k] = w[k];
+        }
+        path[3 + k] = 0;
+        if (k && !w[k] && (!dot || ext) && !S.log_open && FW_USB_HID == 1 && !fw_f_open(FW_FIL, path, FA_READ)) {
+            uint32_t size = FW_FIL_U32(12), at = (uint32_t)a * FILE_PIECE;
+            if (at < size && !fw_f_lseek(FW_FIL, at))
+                len = size - at < FILE_PIECE ? size - at : FILE_PIECE;
+            dot = 2;                              /* (open: to be closed) */
+        }
+    }
+    for (int i = 0; i < 4; i++)                   /* the length, a packet of its own */
+        u.b[i] = (uint8_t)(len >> (8 * i));
+    usb_arm(u.b, 4);
+    if (usb_taken() && len) {
+        u.dead = 0;
+        u.total_ms = USB_TOTAL_MAX;
+        u.t0 = FW_MS;
+        while (len && !u.dead) {                  /* a packet at a time, read into the packet's own buffer */
+            unsigned n = len < sizeof u.b ? len : sizeof u.b;
+            if (fw_f_read(FW_FIL, u.b, n, &got) || got != n)
+                break;                            /* (a read error: the host sees fewer bytes than the length) */
+            u.k = (uint8_t)n;
+            sink_send(&u);
+            len -= n;
+        }
+        if (!u.dead)
+            usb_taken();                          /* the last packet: gone before anything else is sent */
+    }
+    if (dot == 2)
+        fw_f_close(FW_FIL);
+}
+
 int scpi_memory(const char *arg)
 {
     if (!ensure_init()) {                         /* safe mode: no samples (a query still gets its length) */
@@ -4310,6 +4373,10 @@ int scpi_memory(const char *arg)
         return 0;
     if ((FW_SCPI_ARG[0] | 0x20) == 'f') {         /* F <start> <count>: the internal flash */
         flash_send(FW_SCPI_ARG);
+        return 0;
+    }
+    if ((FW_SCPI_ARG[0] | 0x20) == 'd') {         /* D <piece> <name>: a file of the drive */
+        file_send(FW_SCPI_ARG);
         return 0;
     }
     /* n: samples of the record, 0 = no capture to read. pairs: CH1 / CH2 pairs to send from
