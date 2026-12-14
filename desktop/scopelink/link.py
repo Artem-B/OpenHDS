@@ -44,11 +44,12 @@ from dataclasses import dataclass
 from typing import Optional
 
 from . import models
-from .errors import (Cancelled, ConfirmationRequired, FlashError, ForeignDevice, FrameError, LinkClosed, LinkLost,
+from .errors import (Cancelled, ConfirmationRequired, DriveFileError, FlashError, ForeignDevice, FrameError, LinkClosed, LinkLost,
                      NotAvailable, NotOnThisModel, PreconditionFailed, ReplyTimeout, ScopeLinkError, TransportError)
 from .parsers import CAPS_BUILD, Caps, ParseError, parse_caps, parse_decode_report, parse_dmm_line, parse_head
-from .table import (FACT_QUERY, FLASH_BUILD, FLASH_CAPS_BUILD, FLASH_PIECE, FLASH_SIZE, PATCH, PATCH_OR_SAFE, QUERY,
-                    SET, Reply, build_flash_read, build_query, build_set)
+from .table import (FACT_QUERY, FILE_PIECE, FILE_PIECES, FILES_BUILD, FLASH_BUILD, FLASH_CAPS_BUILD, FLASH_PIECE,
+                    FLASH_SIZE, PATCH, PATCH_OR_SAFE, QUERY,
+                    SET, Reply, build_file_read, build_flash_read, build_query, build_set)
 from .transport import UsbTransport
 
 READ_SLICE = 0.05                        # seconds per read while waiting for a reply
@@ -164,6 +165,29 @@ def flash_refusal(identity):
     if identity.build is None or identity.build < FLASH_BUILD:
         return f"build {identity.build} has no flash read (`:MEMory? F` came with build {FLASH_BUILD})"
     return ""
+
+
+def file_refusal(identity):
+    """Why a file of the drive of the scope with this Identity cannot be read over USB (`:MEMory? D`), or "" when it
+    can: the patch in use (not safe mode, not the stock firmware, an accepted build) that names `files` in its
+    `:DECode? C` (builds from FILES_BUILD on)."""
+    if identity is None:
+        return "no scope connected"
+    if identity.safe or identity.firmware is Firmware.SAFE_MODE:
+        return "the scope is in safe mode (Back held at power-on), where it does not read its files out"
+    if identity.firmware is Firmware.STOCK:
+        return "the scope runs OWON's own firmware, not OpenHDS: only OpenHDS reads its files out over USB"
+    if not identity.patch:
+        return f"the scope's firmware (build {identity.build}) is not one the app accepted"
+    if identity.caps is None or "files" not in identity.caps.has:
+        return (f"build {identity.build} does not say it can read its files out (`:MEMory? D`; it came with build "
+                f"{FILES_BUILD})")
+    return ""
+
+
+def _file_read(command):
+    """Is this the file read, `:MEMory? D <piece> <name>`?"""
+    return command.kind == QUERY and command.entry.path == ":MEMory" and (command.arg or "").startswith("D ")
 
 
 def _flash_read(command):
@@ -367,6 +391,83 @@ class Link:
         ask(0)
         return outer
 
+    def read_file(self, name, progress=None, cancel=None):
+        """A file in the root of the scope's drive, read twice with `:MEMory? D` in pieces of FILE_PIECE and compared.
+        Only reads, in any mode. Returns a Future of the bytes: b"" when the scope has no such file (or it is empty,
+        or the scope is logging to a file: the firmware answers the length 0 for each).
+
+        It fails, and asks nothing more, with NotAvailable where the firmware has no file read (file_refusal; then
+        nothing at all is sent), BadArgument for a name that is not a plain 8.3 name, DriveFileError when the two
+        reads differ or the file does not end within FILE_PIECES pieces, Cancelled when `cancel` (a threading.Event)
+        was set, and with the link's own errors. cancel() of the Future stops it as well.
+        progress(done, total): after each piece, on the worker thread; `done` pieces read in all, `total` the pieces
+        of both reads once the first has found the file's end, else 0."""
+        with self._cond:
+            error = self._refusal()
+            ident = self._identity
+        if error is None and ident is None:
+            error = LinkLost("not connected yet")
+        if error is None and file_refusal(ident):
+            error = NotAvailable(f"the file is not read: {file_refusal(ident)}")
+        if error is None:
+            try:
+                build_file_read(0, name)
+            except ScopeLinkError as e:
+                error = e
+        if error is not None:
+            return _failed(error)
+        outer = Future()
+        reads = (bytearray(), bytearray())
+        state = {"done": 0, "pieces": 0}                             # pieces read in all; the pieces of one read
+
+        def finish(value=None, error=None):
+            try:
+                if error is None:
+                    outer.set_result(value)
+                else:
+                    outer.set_exception(error)
+            except InvalidStateError:                                # it was cancelled meanwhile
+                pass
+
+        def ask(which, k):
+            if outer.done():                                         # cancel() of the Future
+                return
+            if cancel is not None and cancel.is_set():
+                self._log("--", f"file read of {name} cancelled after {state['done']} pieces")
+                return finish(error=Cancelled(f"cancelled after {state['done']} pieces"))
+            if k >= FILE_PIECES:
+                return finish(error=DriveFileError(f"{name} does not end within {FILE_PIECES} pieces: not a file of the "
+                                                   "scope's drive"))
+            self._submit(build_file_read(k, name)).add_done_callback(lambda f: got(which, k, f))
+
+        def got(which, k, future):
+            error = future.exception()
+            if error is not None:
+                return finish(error=error)
+            piece = future.result()
+            reads[which].extend(piece)
+            state["done"] += 1
+            last = len(piece) < FILE_PIECE
+            if last and which == 0:
+                state["pieces"] = k + 1
+            if progress is not None:
+                try:
+                    progress(state["done"], 2 * state["pieces"])
+                except Exception as e:                               # a GUI bug must not stop the read
+                    self._log("!!", f"file read progress callback failed: {e!r}")
+            if not last:
+                return ask(which, k + 1)
+            if which == 0:
+                if not reads[0]:                                     # no such file: nothing to compare
+                    return finish(b"")
+                return ask(1, 0)
+            if reads[0] != reads[1]:
+                return finish(error=DriveFileError(f"the two reads of {name} differ ({len(reads[0])} and {len(reads[1])} "
+                                                   "bytes): is the scope writing it? Nothing to keep, try again"))
+            finish(bytes(reads[0]))
+        ask(0, 0)
+        return outer
+
     def pause_polling(self):
         with self._cond:
             self._paused = True
@@ -522,6 +623,8 @@ class Link:
                                f"{ident.firmware.value}, build {ident.build}")
         if _flash_read(command) and flash_refusal(ident):
             raise NotAvailable(f"{command} not sent: {flash_refusal(ident)}")
+        if _file_read(command) and file_refusal(ident):
+            raise NotAvailable(f"{command} not sent: {file_refusal(ident)}")
 
     def _require(self, command):
         """The table's preconditions, judged by what the scope last said; asked again when that is old."""
@@ -801,7 +904,8 @@ class Link:
             data += self._read(deadline)
         length = struct.unpack_from("<I", data)[0]
         if not (length in entry.lengths if entry.lengths else 0 < length <= entry.max_len):
-            expected = "/".join(map(str, entry.lengths)) if entry.lengths else f"1..{entry.max_len}"
+            expected = (f"0..{entry.lengths[-1]}" if isinstance(entry.lengths, range) else
+                        "/".join(map(str, entry.lengths)) if entry.lengths else f"1..{entry.max_len}")
             raise FrameError(f"frame announces {length} bytes, expected {expected}")
         while len(data) < 4 + length:
             data += self._read(deadline, 4 + length - len(data))     # exact size: the read ends when it is full

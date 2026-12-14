@@ -110,6 +110,10 @@ class ScopeWorker(QtCore.QObject):
                 def progress(done, total, id_=request.id):
                     self.progressed.emit(id_, done, total)
                 future = link.read_flash(progress=progress, cancel=request.value)
+            elif request.kind == "file":                                # (its path is the file's name)
+                def progress(done, total, id_=request.id):
+                    self.progressed.emit(id_, done, total)
+                future = link.read_file(request.path, progress=progress, cancel=request.value)
             else:
                 future = link.set(request.path, request.value, confirmed=request.confirmed)
         except ScopeLinkError as e:
@@ -237,6 +241,17 @@ class ScopeClient(QtCore.QObject):
             self._progress[request_id] = progress
         return cancel
 
+    def read_file(self, name, callback=None, progress=None):
+        """A file of the scope's drive, read twice and compared by the link (scopelink Link.read_file: only
+        `:MEMory? D`, only where the firmware has it): callback(data, error, seconds) in the GUI thread - b"" when the
+        scope has no such file -, and progress(done, total) there after each piece. Returns a threading.Event: set it
+        to cancel. Not a reply of a command: no `replied`."""
+        cancel = threading.Event()
+        request_id = self._request("file", name, cancel, False, callback)
+        if progress is not None:
+            self._progress[request_id] = progress
+        return cancel
+
     def _request(self, kind, path, value, confirmed, callback):
         self._next_id += 1
         self._callbacks[self._next_id] = callback
@@ -262,7 +277,7 @@ class ScopeClient(QtCore.QObject):
         self._progress.pop(request_id, None)
         if kind is None:
             return
-        if kind != "flash":                     # (512 KB of flash is no command's reply)
+        if kind not in ("flash", "file"):       # (512 KB of flash, a file of the drive: no command's reply)
             self.replied.emit(kind, path, value, error, seconds)
         if callback is not None:
             callback(value, error, seconds)

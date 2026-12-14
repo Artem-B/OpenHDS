@@ -67,6 +67,11 @@ python tools/usb_file.py wave1.csv
 That reads any file in the drive's root (`image1.bmp`, `DMM.TXT`, `DECODE.TXT` ...) and changes nothing on the scope
 ([SCPI.md](SCPI.md): `:MEMory? D`).
 
+The desktop app does the same without Python: **Device** dialog > **Files**, tick what you want, **Fetch files…**
+([the app's README](../desktop/README.md)).
+
+![The app's Files page after a fetch](img/app_files.png)
+
 In safe mode (Back held while switching on) the file is OWON's own export.
 
 **Service** holds the four actions that can't be undone. Each needs two presses of **right** on its row, the

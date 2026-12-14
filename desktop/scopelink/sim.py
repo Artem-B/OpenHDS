@@ -138,6 +138,9 @@ FFT_WINDOWS = ("Hann", "Rect", "Blackman")    # the FFT's options in the order o
 FLASH_BUILD = 29354375                   # the first build that answers `:MEMory? F <start> <count>` (the flash read)
 FLASH_CAPS_BUILD = 29359584              # the first build whose `:DECode? C` names it: `flash` behind CAPS_HAS
 FLASH_SIZE = 0x80000                     # the chip's internal flash, 512 KB (fw FW_FLASH_SIZE)
+FILES_BUILD = 29977833                   # the first build that answers `:MEMory? D <piece> <name>` (a file of the drive) and
+#                                          names it in `:DECode? C`: `files` behind `flash`
+FILE_PIECE = 32768                       # the bytes of one piece of a file (fw FILE_PIECE)
 FLASH_MARK = b"OpenHDS simulator: made up flash, no bytes of a real scope\n\0\0\0\0\0"    # 64 bytes
 # the list menus `:DECode? R` reads (rows_report LIST_NAME), and words their rows show
 ROW_LISTS = ("TRIGGER", "CH", "HORIZONTAL", "MEASURE", "ITEMS", "MULTIMETER", "SAVE", "REFERENCES", "SYSTEM", "ABOUT",
@@ -251,6 +254,21 @@ def _arg_num(text, digits):
     start of the text, (-1, text) when there is none."""
     m = re.match(r"[0-9]{1,%d}" % digits, text)
     return (int(m.group()), text[m.end():]) if m else (-1, text)
+
+
+@functools.lru_cache(maxsize=None)
+def _sim_files():
+    """The files on the simulator's drive, by their names in upper case: made up, never a real scope's. A wave file
+    of the length the firmware writes from FILES_BUILD on (a head of its own, not the scope's, then 7968 rows of a sine), and a short multimeter log."""
+    head = "# a made-up wave file of the simulator: a head, then index,volts\r\n\r\nindex,volts\r\n"
+    rows = "".join(f"{i},{round(12.5 * math.sin(2 * math.pi * i / 40)) * 0.04:.2f}\r\n" for i in range(7968))
+    log = "# DMM log, one row per 1 s\r\nt_s,function,n,min,max,avg,unit,flags\r\n12.0,DCV,4,1.234000,1.236000,1.235000,V,\r\n"
+    return {"WAVE1.CSV": (head + rows).encode("ascii"), "DMM.TXT": log.encode("ascii")}
+
+
+def sim_files():
+    """A copy of the made-up files, for one simulated scope."""
+    return dict(_sim_files())
 
 
 def _printable(text, limit):
@@ -380,6 +398,9 @@ class SimScope:
         self.sensor = dict(sensors.DEFAULTS)    # the meter's sensor settings (builds from sensors.SENSOR_BUILD on)
         self._caps_has = None        # caps_has as a test set it; None: by the build
         self.flash = sim_flash()     # what `:MEMory? F` reads (builds from FLASH_BUILD on): made up; a test may change it
+        self.files = sim_files()     # the drive's files `:MEMory? D` reads (builds from FILES_BUILD on), by NAME.EXT in
+        #                              upper case: made up; a test may change them
+        self.files_busy = False      # a log file is open on the scope: `:MEMory? D` answers the length 0 (a test sets it)
         self.sel_ch = 0              # the channel the scope's CH key selected (0 CH1, 1 CH2): `:DECode? R CH` reads its list
         self.items_ch = 0            # the measurements' source channel: `:DECode? R ITEMS` reads its items
         self.decode_status = "ok"    # what :DECode RUN finds in a capture: ok, no-levels, no-baud, no-packet
@@ -435,7 +456,8 @@ class SimScope:
         from FLASH_CAPS_BUILD on. A test may set it, taking one out to play a later build without it."""
         if self._caps_has is not None:
             return self._caps_has
-        return CAPS_HAS + (("flash",) if self.build is not None and self.build >= FLASH_CAPS_BUILD else ())
+        return (CAPS_HAS + (("flash",) if self.build is not None and self.build >= FLASH_CAPS_BUILD else ())
+                + (("files",) if self.build is not None and self.build >= FILES_BUILD else ()))
 
     @caps_has.setter
     def caps_has(self, names):
@@ -1656,6 +1678,9 @@ class SimScope:
     def _memory(self):
         if self.firmware == "patched" and self._query_text[:1].lower() == "f" and self._has_flash():
             return self._flash_read(self._query_text)
+        if (self.firmware == "patched" and self._query_text[:1].lower() == "d" and self.build is not None
+                and self.build >= FILES_BUILD):
+            return self._file_read(self._query_text)
         ready = self.firmware == "patched" and self.s["stopped"] and self.s["mode"] == "OSC" and not self.dec["hunt"]
         if not ready:
             return self._frame(b"", split=True)
@@ -1671,6 +1696,17 @@ class SimScope:
         else:
             counts = self._samples(src, times, seed)
         self._frame(bytes(v & 0xFF for v in counts), split=True)
+
+    def _file_read(self, text):
+        """`:MEMory? D <piece> <name>` as fw/decode_ui.c file_send reads it: the second word up to 3 digits, blanks,
+        a plain 8.3 name and nothing after it; the file's bytes from piece x 32768 on, at most 32768; the length 0 for
+        no such file, nothing that far in, a name it does not take, and while a log file is open. Any mode."""
+        piece, rest = _arg_num(_word2(text), 3)
+        name = rest.lstrip(" ") if rest[:1] == " " else ""
+        data = b""
+        if piece >= 0 and re.fullmatch(r"[A-Za-z0-9_]{1,8}(\.[A-Za-z0-9_]{1,3})?", name) and not self.files_busy:
+            data = bytes(self.files.get(name.upper(), b"")[piece * FILE_PIECE:(piece + 1) * FILE_PIECE])
+        self._frame(data, split=True)
 
     def _has_flash(self):
         return self.build is not None and self.build >= FLASH_BUILD

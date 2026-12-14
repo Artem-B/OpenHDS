@@ -356,6 +356,51 @@ class FlashRange:
         return f"F {start} {count}"
 
 
+# `:MEMory? D <piece> <name>`: a file of the scope's drive (fw/decode_ui.c file_send, docs/SCPI.md)
+FILES_BUILD = 29977833          # the first build that answers it; its `:DECode? C` names it (has=...,files)
+FILE_PIECE = 32768              # the bytes of one piece; a shorter piece is the file's last
+FILE_PIECES = 256               # the pieces of the largest file there can be: the drive is 8 MB
+FILE_NAME = re.compile(r"[A-Za-z0-9_]{1,8}(\.[A-Za-z0-9_]{1,3})?")     # a plain 8.3 name in the drive's root
+
+
+class FilePiece:
+    """The text behind `:MEMory? D`: `D <piece> <name>`, the piece decimal with no leading zeros, 0..FILE_PIECES - 1,
+    the name a plain 8.3 name (letters, digits, `_`, one dot: no path, no drive, no wildcard). Takes (piece, name),
+    or that text (the gate's check); gives the text. Anything else: BadArgument."""
+
+    _TEXT = re.compile(r"D (0|[1-9][0-9]{0,2}) (\S+)")
+    choices = None
+
+    def __call__(self, value):
+        if isinstance(value, str):
+            m = self._TEXT.fullmatch(value)
+            if not m:
+                raise BadArgument(f"{value!r} is not `D <piece> <name>`")
+            piece, name = int(m.group(1)), m.group(2)
+        elif isinstance(value, tuple) and len(value) == 2 and type(value[0]) is int and isinstance(value[1], str):
+            piece, name = value
+        else:
+            raise BadArgument(f"not (piece, name) of a file of the drive: {value!r}")
+        if not 0 <= piece < FILE_PIECES:
+            raise BadArgument(f"piece {piece} is not 0 to {FILE_PIECES - 1}")
+        if not FILE_NAME.fullmatch(name):
+            raise BadArgument(f"{name!r} is not a plain 8.3 file name (letters, digits, _, one dot)")
+        return f"D {piece} {name}"
+
+
+class MemoryTexts:
+    """The texts with numbers `:MEMory?` takes: the flash read's (`F ...`, FlashRange) and the file read's (`D ...`,
+    FilePiece). Each is made by its own builder only (build_flash_read, build_file_read)."""
+
+    choices = None
+    flash, file = FlashRange(), FilePiece()
+
+    def __call__(self, value):
+        if isinstance(value, str) and value[:2] == "D ":
+            return self.file(value)
+        return self.flash(value)
+
+
 # ---- entries ----
 
 @dataclass(frozen=True)
@@ -593,10 +638,11 @@ _both(":DECode", DecodeArg(), reply=Reply.TEXT, needs=PATCH, needs_query=PATCH_O
            "deletes an own theme from the scope's drive")
 _both(":MEMory", Keywords("CH1", "CH2", "DIFF", "BOTH", exact=True), reply=Reply.FRAMED,
       lengths=(0, 4000, 8000, 16000), timeout=framed_timeout(16000), needs=PATCH, readback=False, merge="never",
-      requires=(("query", "run", "STOP"),), app_query=FlashRange(),
+      requires=(("query", "run", "STOP"),), app_query=MemoryTexts(),
       note="samples only while stopped (the firmware answers length 0 otherwise). CH1 / CH2 / DIFF also set the "
            "decoder's source; after BOTH the query sends CH1, CH2 byte pairs (twice the depth) until one of them. "
-           "`:MEMory? F <start> <count>` reads the flash instead, in any mode: build_flash_read")
+           "`:MEMory? F <start> <count>` reads the flash instead, in any mode: build_flash_read; "
+           "`:MEMory? D <piece> <name>` a file of the scope's drive: build_file_read")
 _query(":SNAP", Reply.FRAMED, lengths=(153600,), timeout=10.0, needs=PATCH_OR_SAFE,
        note="5.5 s measured (2026-12-01); scrambled in DMM mode on builds before the fixed per-block wait")
 
@@ -636,6 +682,18 @@ def build_flash_read(start, count=FLASH_PIECE):
     text = e.app_query((start, count))
     read = dataclasses.replace(e, lengths=(0, count), max_len=None, timeout=framed_timeout(count), requires=(),
                                note="the flash read: build_flash_read")
+    return Command(read, QUERY, text, f":MEMory? {text}".encode("ascii"))
+
+
+def build_file_read(piece, name):
+    """`:MEMory? D <piece> <name>`: the bytes of the file `name` in the root of the scope's drive from byte piece x
+    FILE_PIECE on, at most FILE_PIECE of them (builds from FILES_BUILD on; only reads). The one way to make it:
+    build_query does not take its text. Its reply is framed, any length from 0 (no such file, or nothing that far in)
+    to FILE_PIECE, and it needs no stopped capture."""
+    e = _entry(":MEMory")
+    text = e.app_query.file((piece, name))
+    read = dataclasses.replace(e, lengths=range(FILE_PIECE + 1), max_len=None, timeout=framed_timeout(FILE_PIECE),
+                               requires=(), note="the file read: build_file_read")
     return Command(read, QUERY, text, f":MEMory? {text}".encode("ascii"))
 
 

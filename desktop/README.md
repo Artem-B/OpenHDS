@@ -589,6 +589,21 @@ patch build 29350435 or later; for an older one the page says so and stays empty
 
 **SCPI bridge** switches the local bridge on and off and chooses its port; see "SCPI bridge" below.
 
+**Files** copies files from the scope's own drive to this PC without switching the scope to a USB
+drive (System > USB = MSC, where it takes no commands): saved waveforms (`wave1.csv` to `wave4.csv`),
+screenshots (`image1.bmp` to `image4.bmp`, `HDS2XX.bmp`), the logs (`DMM.TXT`, `DECODE.TXT`) and the
+settings files (`METER.TXT`, `THEME1.TXT` to `THEME8.TXT`). Tick the groups you want and press
+"Fetch files…": it asks for a folder (it starts in `Documents\OpenHDS files`), reads each file that
+is on the scope twice over USB (`:MEMory? D`, in pieces of 32 KB), checks that both reads are the
+same, and writes it under its own name into a new folder `scope_<date>_<time>` there. The scope
+cannot list its drive, so the page asks for these names; one the scope has no file for is listed as
+"Not on the scope" and is no error. A waveform takes about a second. Cancel stops after the file on
+its way; files already written stay. A file that changed between the two reads (the scope was
+writing it) is not written. Only reading: nothing on the scope changes, in any mode. It needs
+OpenHDS build 29977833 or later, and does not start in safe mode, on OWON's own firmware, while the
+scope logs to a file (every file then reads as not there), or while the app is busy (the same list as
+for the Backup page). The command-line tool `tools/usb_file.py` does the same for any file name.
+
 **Backup** copies the scope's internal flash to this PC: OWON's bootloader and program, the settings
 and the scope's factory calibration, the 512 KB that a debug probe would read (docs/RECOVERY.md). Take
 one before you install a firmware. "Back up the scope's flash…" asks for a folder (it starts in
@@ -676,8 +691,8 @@ after asking you: `*RST`, Autoset, a change of mode, **a waveform (`:FUNCtion SI
 it switches the generator's output on)**, the output on, the Mode, Auto and System keys, deleting
 an own theme, Restart and Update. Such a line gets `ERR refused: <why>` and is shown in the command
 log as `(bridge)`; it never reaches the scope. The generator's other settings, the output off and
-all questions on the list go through. The flash read (`:MEMory? F`) is not on that list: only the
-Device dialog's Backup page sends it.
+all questions on the list go through. The flash read (`:MEMory? F`) and the file read (`:MEMory? D`)
+are not on that list: only the Device dialog's Backup and Files pages send them.
 
 **It waits for the app.** The link sends one command at a time, the app's and the bridge's in
 turn. While the app is in the middle of something that takes more than one command - the capture
@@ -796,8 +811,8 @@ update package per model), and the app talks to all of them:
 
 Nothing, unless you press something (or switch the SCPI bridge on and a program sends a setting
 through it). Connecting, the live view, looking through recordings, opening sessions, the Remote
-picture, the Device dialog with its Scope menus and Backup pages and "Measure link speed" only read
-from the scope.
+picture, the Device dialog with its Scope menus, Backup and Files pages and "Measure link speed" only
+read from the scope.
 
 What changes it, each only after a click:
 
@@ -881,6 +896,10 @@ units, HOLD, REL, a manual range, the charge, the scope's log, its stock meter s
 the firmware source, and the app's own use of the question - how long the scope takes to answer it
 in multimeter mode, the controls with their read-back from it - has run on the simulator only,
 which takes the question to cost what every other one costs there.
+
+The Files page's read was tried on one real HDS2202S through the app's link (wave files of 90 KB in
+about a second each, byte for byte what `tools/usb_file.py` fetched); the page itself has run on the
+simulated scope only, whose files are made up.
 
 The flash backup of the Backup page has run on the simulated scope only, whose flash is a made-up
 pattern; the command-line tool it follows, `tools/usb_backup.py`, read a real scope's flash with the

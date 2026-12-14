@@ -7,7 +7,7 @@ hands it (`show_state`, `set_log`, `show_menus`, `show_bridge`, `show_backup`) a
 """
 from PySide6 import QtCore, QtWidgets
 
-from .. import theme
+from .. import drivefiles, theme
 from ..widgets.basic import Check, button, frame, hbox, heading, label, spin_box, vbox
 from ..widgets.controls import Segmented
 from ..flashbackup import WARNING
@@ -31,6 +31,8 @@ class DeviceDialog(DialogShell):
     bridgeAsked = QtCore.Signal(bool, int)          # on or off, and the port to listen on
     backupAsked = QtCore.Signal()
     backupCancelAsked = QtCore.Signal()
+    filesAsked = QtCore.Signal(object)              # the groups ticked on the Files page, a tuple of their keys
+    filesCancelAsked = QtCore.Signal()
     pageShown = QtCore.Signal(str)
 
     def __init__(self, parent=None):
@@ -92,10 +94,11 @@ class DeviceDialog(DialogShell):
         return column
 
     def _pages(self):
-        """The switch and the pages under it: Command log (the one it opens on), Scope menus, SCPI bridge, Backup."""
+        """The switch and the pages under it: Command log (the one it opens on), Scope menus, SCPI bridge, Backup,
+        Files."""
         column = vbox(None, 10)
         self.view = Segmented([("log", "Command log"), ("menus", "Scope menus"), ("bridge", "SCPI bridge"),
-                               ("backup", "Backup")], height=30, px=13, tip="What the lower part of the dialog shows")
+                               ("backup", "Backup"), ("files", "Files")], height=30, px=13, tip="What the lower part of the dialog shows")
         self.view.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
         column.addWidget(self.view)
         self.pages = QtWidgets.QStackedWidget()
@@ -107,8 +110,10 @@ class DeviceDialog(DialogShell):
         self.bridge_page.setLayout(self._bridge())
         self.backup_page = QtWidgets.QWidget()
         self.backup_page.setLayout(self._backup())
+        self.files_page = QtWidgets.QWidget()
+        self.files_page.setLayout(self._files())
         self._page_of = {"log": self.log_page, "menus": self.menus_page, "bridge": self.bridge_page,
-                         "backup": self.backup_page}
+                         "backup": self.backup_page, "files": self.files_page}
         for page in self._page_of.values():
             self.pages.addWidget(page)
         column.addWidget(self.pages, 1)
@@ -204,6 +209,48 @@ class DeviceDialog(DialogShell):
         column.addStretch(1)
         self.backup_button.clicked.connect(self.backupAsked)
         self.backup_cancel.clicked.connect(self.backupCancelAsked)
+        return column
+
+    def _files(self):
+        column = vbox(None, 10)
+        column.addWidget(heading("Files on the scope"))
+        about = label("Files of the scope's own drive, copied to this PC over USB without switching the scope to a "
+                      "USB drive. Nothing on the scope changes.", 12.5, theme.MUTED)
+        about.setWordWrap(True)
+        column.addWidget(about)
+        self.files_groups = {}
+        grid = QtWidgets.QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(24)
+        grid.setVerticalSpacing(6)
+        for k, (key, text, tip) in enumerate(drivefiles.GROUPS_SHOWN):
+            box = Check(text)
+            box.setToolTip(tip)
+            box.setChecked(key in drivefiles.TICKED)
+            box.setAccessibleName(f"Fetch {text}")
+            self.files_groups[key] = box
+            grid.addWidget(box, k // 2, k % 2, QtCore.Qt.AlignLeft)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        column.addLayout(grid)
+        row = hbox(None, 10)
+        self.files_button = button("Fetch files…", tip="Choose a folder, then read the ticked files that are on the "
+                                                       "scope, each twice, and write them there")
+        self.files_cancel = button("Cancel", "small", tip="Stop the reading; files already written stay")
+        row.addWidget(self.files_button)
+        row.addWidget(self.files_cancel)
+        row.addStretch(1)
+        column.addLayout(row)
+        self.files_bar = Bar()
+        column.addWidget(self.files_bar)
+        self.files_status = label("", 13, theme.TEXT)
+        self.files_status.setWordWrap(True)
+        self.files_status.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        column.addWidget(self.files_status)
+        column.addStretch(1)
+        self.files_button.clicked.connect(
+            lambda: self.filesAsked.emit(tuple(k for k, box in self.files_groups.items() if box.isChecked())))
+        self.files_cancel.clicked.connect(self.filesCancelAsked)
         return column
 
     def _log(self):
@@ -312,6 +359,17 @@ class DeviceDialog(DialogShell):
         self.backup_cancel.setEnabled(running)
         self.backup_bar.set_fraction(fraction)
         self.backup_status.setText(status)
+
+    def show_files(self, can_start, running, fraction, status):
+        """The Files page: the button while a fetch can start, Cancel while one runs, the bar, one text of how it is
+        doing (why not, or what the last one came to)."""
+        self.files_button.setEnabled(can_start and not running)
+        self.files_button.setText("Reading…" if running else "Fetch files…")
+        self.files_cancel.setEnabled(running)
+        for box in self.files_groups.values():
+            box.setEnabled(not running)
+        self.files_bar.set_fraction(fraction)
+        self.files_status.setText(status)
 
     def set_log(self, exchanges):
         bar = self.table.verticalScrollBar()

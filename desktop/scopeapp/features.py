@@ -19,7 +19,7 @@ from typing import FrozenSet, Tuple
 from scopelink import sensors as link_sensors
 from scopelink.parsers import CAPS_BUILD
 from scopelink.sim import MODBUS_BUILD, MODES, PLOT_BUILD, PULSE_BUILD, STRIPS_BUILD
-from scopelink.table import FLASH_BUILD
+from scopelink.table import FILES_BUILD, FLASH_BUILD
 
 from . import meterread, scopelog, scopethemes
 
@@ -34,6 +34,7 @@ SINCE = {
     "rows": CAPS_BUILD,                         # the list menus' rows (`:DECode? R`)
     "flash": FLASH_BUILD,                       # the flash read, the backup (`:MEMory? F`; named in caps from 29359584)
     "plot": PLOT_BUILD,                         # the scope's own FFT and Bode plot screens (the Horizontal list's row)
+    "files": FILES_BUILD,                       # a file of the scope's drive over USB (`:MEMory? D`), the Files page
     "bode": PLOT_BUILD,                         # Mode = Bode on the scope: `PROTO BODE`, `RUN` sweeps (and switches the generator
 }                                               # on at once: this app does not send it, it has its own sweep, bodesweep.py)
 CAPS, BUILD = "caps", "build"

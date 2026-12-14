@@ -67,7 +67,12 @@ class FlashError(ScopeLinkError):
 
 
 class Cancelled(ScopeLinkError):
-    """Link.read_flash was cancelled: the piece on its way was let finish, no other one was asked."""
+    """Link.read_flash or Link.read_file was cancelled: the piece on its way was let finish, no other one was asked."""
+
+
+class DriveFileError(ScopeLinkError):
+    """Link.read_file: the two reads of the file differ (the scope was writing it), or it is longer than a file of the
+    scope's drive can be. Nothing of it is to be kept."""
 
 
 class TransportError(ScopeLinkError):

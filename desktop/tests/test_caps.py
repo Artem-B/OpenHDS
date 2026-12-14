@@ -248,7 +248,7 @@ class Features(unittest.TestCase):
         self.assertEqual(self.f.SINCE, {"strips": STRIPS_BUILD, "meter": meterread.COMBINED_BUILD, "plog": scopelog.LOG_BUILD,
                                         "themes": scopethemes.THEME_BUILD, "sensors": sensors.SENSOR_BUILD,
                                         "scope": sensors.SCOPE_BUILD, "rows": CAPS_BUILD, "flash": table.FLASH_BUILD,
-                                        "plot": PLOT_BUILD, "bode": PLOT_BUILD})
+                                        "plot": PLOT_BUILD, "bode": PLOT_BUILD, "files": table.FILES_BUILD})
 
     def test_by_the_scopes_own_words(self):
         caps = caps_with("plog", "rows")

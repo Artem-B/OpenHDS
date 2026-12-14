@@ -29,7 +29,8 @@ _TOKEN = re.compile(rb"[A-Za-z123]+")
 _ARGUMENT = re.compile(rb"[A-Za-z0-9.+-]+(?: +[A-Za-z0-9.+-]+)*")     # words of plain characters, no outer spaces
 # the text of a query: one word of letters, a letter, one blank and a word of letters (`R TRIGGER`), or F and two
 # numbers of at most 6 and 5 digits (`F 0 32768`, the flash read); the table says which
-_QUERY_TEXT = re.compile(rb"[A-Za-z]+|[A-Za-z] [A-Za-z]+|F [0-9]{1,6} [0-9]{1,5}")
+_QUERY_TEXT = re.compile(rb"[A-Za-z]+|[A-Za-z] [A-Za-z]+|F [0-9]{1,6} [0-9]{1,5}"
+                         rb"|D [0-9]{1,3} [A-Za-z0-9_]{1,8}(?:\.[A-Za-z0-9_]{1,3})?")      # ... or the file read
 
 
 def lexical(data):

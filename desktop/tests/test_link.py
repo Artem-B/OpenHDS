@@ -69,7 +69,8 @@ class Basics(helpers.LinkCase):
         link, sim = self.make()
         public = sorted(n for n in dir(link) if not n.startswith("_"))
         self.assertEqual(public, ["close", "connect", "identity", "pause_polling", "poll", "polling_paused", "query",
-                                  "read_flash", "ready", "resume_polling", "set", "state", "subscribe"])
+                                  "read_file", "read_flash", "ready", "resume_polling", "set", "state", "subscribe"])
+        self.assertEqual(list(inspect.signature(link.read_file).parameters), ["name", "progress", "cancel"])  # (a name, no command)
         self.assertEqual(list(inspect.signature(link.read_flash).parameters), ["progress", "cancel"])   # (no command)
 
 

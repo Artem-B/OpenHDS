@@ -60,6 +60,8 @@ Layout of the package (each module has one job):
               typed line's gate and nothing that asks first, one at a time between the app's own
   flashbackup the Device dialog's Backup page: the scope's flash read twice over USB (`:MEMory? F`) and
               written as tools/usb_backup.py writes it; nothing written on cancel or failure
+  drivefiles  the Device dialog's Files page: files of the scope's drive read twice over USB (`:MEMory? D`)
+              and written under their own names into a new folder; a name the scope has no file for is said so
   builds      build numbers of the patched firmware as dates
   package     a firmware package (Scope.upp) read and checked on the PC
   drive       the scope as a drive: find it, copy the package, prove the copy, let go (Windows)

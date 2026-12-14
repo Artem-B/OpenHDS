@@ -15,6 +15,9 @@ Each action is a user's click. The ones that reach the scope:
   - "Back up the scope's flash…" (the Backup page) asks for a folder, then reads the flash twice with
     `:MEMory? F` and nothing else, and writes the backup there (flashbackup.FlashBackup); not while the
     app is busy (the bridge's busy rule), not on a build without the flash read, not in safe mode.
+  - "Fetch files…" (the Files page) asks for a folder, then reads the ticked files of the scope's drive twice
+    each with `:MEMory? D` and nothing else, and writes those the scope has there (drivefiles.DriveFiles);
+    refused in the same cases.
 """
 import os
 
@@ -23,7 +26,7 @@ from PySide6 import QtCore, QtGui
 from scopelink import Firmware
 from scopelink.errors import NotAvailable, PreconditionFailed, ScopeLinkError
 
-from . import builds, flashbackup, typed
+from . import builds, drivefiles, flashbackup, typed
 from .linkspeed import LinkSpeed, LinkTimes, line as speed_line
 from .scopemenus import ScopeMenus
 
@@ -68,6 +71,9 @@ class Device(QtCore.QObject):
         self.backup = flashbackup.FlashBackup(self.client, blocked=bench._bridge_blocked,
                                               hold=lambda: bench.hold_live("flash backup"),
                                               release=lambda: bench.release_live("flash backup"), parent=self)
+        self.files = drivefiles.DriveFiles(self.client, blocked=bench._bridge_blocked,
+                                           hold=lambda: bench.hold_live("file fetch"),
+                                           release=lambda: bench.release_live("file fetch"), parent=self)
         self.dialog = None
         self.message = ""
         self.hide_polling = True
@@ -76,6 +82,7 @@ class Device(QtCore.QObject):
         self.speed.finished.connect(self.refresh)
         self.menus.changed.connect(self._show_menus)
         self.backup.changed.connect(self._show_backup)
+        self.files.changed.connect(self._show_files)
         bench.bridge.changed.connect(self._show_bridge)
         self.client.stateChanged.connect(lambda state, reason: self.refresh())
         self._timer = QtCore.QTimer(self)
@@ -100,6 +107,8 @@ class Device(QtCore.QObject):
             d.bridgeAsked.connect(self.set_bridge)
             d.backupAsked.connect(self.back_up)
             d.backupCancelAsked.connect(self.backup.cancel)
+            d.filesAsked.connect(self.fetch_files)
+            d.filesCancelAsked.connect(self.files.cancel)
             d.finished.connect(lambda result: self._timer.stop())
         self.message = ""
         self.refresh()
@@ -129,6 +138,7 @@ class Device(QtCore.QObject):
         self._show_menus()
         self._show_bridge()
         self._show_backup()
+        self._show_files()
         self._refresh_log(force=True)
 
     def _show_menus(self):
@@ -149,6 +159,11 @@ class Device(QtCore.QObject):
         if d is not None:
             d.show_backup(not b.why_not(), b.running, b.fraction(), b.status())
 
+    def _show_files(self):
+        d, f = self.dialog, self.files
+        if d is not None:
+            d.show_files(not f.why_not(), f.running, f.fraction(), f.status())
+
     def set_bridge(self, on, port):
         """The bridge's switch: on at this port, or off."""
         if on:
@@ -161,6 +176,7 @@ class Device(QtCore.QObject):
         d = self.dialog
         if d is not None and d.pages.currentWidget() is d.backup_page:
             self._show_backup()                         # (whether the app is busy now: no signal says when that ends)
+            self._show_files()
         if d is None or (not force and self._log_version == self.client.log.version):
             return
         self._log_version = self.client.log.version
@@ -252,6 +268,26 @@ class Device(QtCore.QObject):
         if not folder:
             return False
         return b.start(folder)
+
+    def fetch_files(self, groups):
+        """Fetch files…: not while it cannot (said on the page and in the command log), not with nothing ticked; else
+        the folder question - Documents/OpenHDS files to start with -, then the reading. True when it started."""
+        f = self.files
+        if f.running:
+            return False
+        why = f.why_not()
+        if why:
+            f.refuse(why)
+            return False
+        names = drivefiles.names_of(groups)
+        if not names:
+            f.refuse("nothing is ticked")
+            return False
+        folder = self.bench.ask_folder("Choose the folder for the scope's files (a scope_<date>_<time> folder is made in it)",
+                                       drivefiles.default_folder())
+        if not folder:
+            return False
+        return f.start(names, folder)
 
     def measure(self):
         if self.bench.loop.running:

@@ -137,6 +137,12 @@ build_query never makes it, so no typed line or bridge line can): the whole flas
 and checked for blank, only where link.flash_refusal finds nothing against it; cancellable, with progress per piece.
 The same reads as tools/usb_backup.py, which was run on the scope; this package's own run has been against the
 simulator (its flash is a made-up pattern) only.
+
+The file read (build 29977833 on, fw/decode_ui.c file_send; named `files` in `:DECode? C`): `:MEMory? D <piece> <name>`
+answers framed with the bytes of a file in the root of the scope's drive from byte piece x 32768 on, at most 32768,
+the length 0 when there is no such file, in any mode. Only Link.read_file sends it (table.build_file_read; build_query
+never makes it): a file in pieces, twice, compared, only where link.file_refusal finds nothing against it;
+cancellable, with progress per piece. Tried on a real scope (2026-12-14).
 """
 from . import errors, gate, menus, models, parsers, table
 from .link import Event, Firmware, Identity, Link, LinkState, Poll
