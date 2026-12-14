@@ -43,6 +43,27 @@ When you choose that file, the page asks which scope it is for:
 An HDS272S whose About page shows V6.x (or older) refuses these files: it beeps three times, shows "upgrade
 error 4" and starts as before, unchanged. A scope only takes files of its own first version number.
 
+**Experimental, never run on a real scope: the newer board (HDS320S on V6.1.0, HDS242S on V11.0.0).** Newer
+scopes have another board inside (1 MB of flash) and another program. OpenHDS is built for two of these programs, and
+both builds have run **in an emulator only**. Nobody has installed either one. If the scope does not start
+afterwards, the only way back is a debug probe (SWD, an ST-Link for example). So install one of these only if you
+have such a probe, have read out the scope's whole flash with it first, and can write it back.
+
+| Your scope | The file the page needs | Status |
+|---|---|---|
+| HDS320S whose About page shows V6.1.0 | OWON's V6.1.0 package for it (model name inside: `HDS2202SE_LSc`) | **untried**, emulator only |
+| HDS242S whose About page shows V11.0.0 | a stock package made from a flash backup of such a scope: OWON offers no V11 file | **untried**, emulator only |
+
+- **HDS320S, V6.1.0:** no bootloader of this scope has been read. How it checks and erases is assumed to be what the
+  V11 scope's bootloader does, and the patched file is longer than OWON's own, so it depends on that. OpenHDS's
+  multimeter features are left out on this one: the multimeter is OWON's own screen, and the Meter rows in the
+  lists are grey. Everything else is the same as on the other models.
+- **HDS242S, V11.0.0:** the stock package is not an OWON download. It is made from one owner's backup and is not
+  published, so for now only that owner can use this entry. The page says "made from a backup" for it.
+- Both programs have OWON's own FFT and Wave Calc. While one of them is on, the OpenHDS plot screens stand back.
+- The page finds the right patch by the file you give it, so a V8 file never gets a V11 patch or the other way round.
+- If you do try one, please [report](https://github.com/FromAtotheZ/OpenHDS/issues/new/choose) what happened.
+
 **Not supported:**
 - **Scopes on older firmware:** HDS2102(S) on V1.x or V2.0.x, and HDS242/272 on V3 to V6. Their program is a
   different, older one, and a scope cannot move to another major version: the version is tied to the board.
@@ -163,7 +184,8 @@ What to know before you do it:
 - **Only within the same first number.** The first number of the version stands for the board inside the scope
   (V4.x is one board, V8.x another). The page makes a forced file only when your scope's version starts with the
   same number as the file's, and refuses otherwise. A scope whose first number has no file in the table (an
-  HDS242 or HDS272 on V3 to V7 or on V11, for example) has another board: there is no OpenHDS for it yet.
+  HDS242 or HDS272 on V3 to V7, for example) has another board: there is no OpenHDS for it yet. (For V6.1.0 on
+  the HDS320S and V11.0.0 on the HDS242S there is an untried build: see "Which scopes".)
 - **You get the older program.** OpenHDS is built on OWON's V2.5.1 / V4.7.1 / V8.8.2 program. What OWON added in
   the newer version is gone while OpenHDS is installed.
 - **Going back.** OWON's file from their download page installs normally afterwards and gives you OWON's firmware

@@ -1,10 +1,36 @@
 /* The keypad (keypad.h, analysis/keypad_plan.md): the numbers in the side panel, the letters across the screen, the
  * arrows to move, Save to type, OK to set, Back to leave. Its state is 16 bytes of RAM2. */
 #include <stdint.h>
+#include "fw_port.h"
 #include "keypad.h"
 #include "menu.h"
 #include "ram2.h"
 #include "sensor.h"
+
+#ifdef FW_TARGET_C06
+/* c06 (OWON's V6.1.0): the pad edits the sensors' settings, and that program has no meter of ours (the end of meter.c
+ * says why): no pad. What scope_lists.c and decode_ui.c ask of it: never open, every key not its own, nothing drawn. */
+unsigned kp_where(void)
+{
+    return KP_CLOSED;
+}
+
+void kp_close(void)
+{
+}
+
+int kp_key(int key)
+{
+    (void)key;
+    return 0;
+}
+
+void kp_draw(uint8_t *fb, int top)
+{
+    (void)fb;
+    (void)top;
+}
+#else
 
 /* The two pads: rows of cells, a key is a run of equal cells. Digits, letters and . % / - + type themselves;
  * D = Del, C = clear, S = +/-, A = Aa (capitals), K = OK */
@@ -336,3 +362,4 @@ void kp_draw(uint8_t *fb, int top)
     kp_keys(fb, KP_X0 + 6, KP_KEYS_Y, 41, 26, 3);
     text_draw(fb, KP_X0 + 6, KP_HINT_Y, KP_HINT, 0, K_DIM);
 }
+#endif /* FW_TARGET_C06 */

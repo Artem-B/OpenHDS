@@ -179,9 +179,11 @@ async function run(name, start, exe) {
     else await p.pick("#patch-file", patchPath);
     for (let i = 0; i < 50 && (await p.js("document.getElementById('patch-info').hidden")); i++) await sleep(100);
     const info = await p.js("document.getElementById('patch-info').hidden ? '' : document.getElementById('patch-info').textContent");
-    const several = /^This page holds patches for (\d+) OWON files/.exec(info);
-    check(several ? info.split("\n").length === Number(several[1]) + 1 : /needs: +OWON's update file for \S+ V[\d.]+/.test(info),
-          "the page shows what it needs: " + (several ? `${several[1]} OWON files listed` : (info.split("\n")[1] || "(nothing)").trim()));
+    // (a page can also hold patches for stock packages made from a backup: "... OWON files and 1 stock package ...")
+    const several = /^This page holds patches for (\d+) OWON files(?: and (\d+) stock package)?/.exec(info);
+    const listed = several ? Number(several[1]) + Number(several[2] || 0) : 0;
+    check(several ? info.split("\n").length === listed + 1 : /needs: +OWON's update file for \S+ V[\d.]+/.test(info),
+          "the page shows what it needs: " + (several ? `${listed} files listed` : (info.split("\n")[1] || "(nothing)").trim()));
     await p.pick("#stock-file", stockPath);
     let text = await result(p);
     if (choice !== null) {

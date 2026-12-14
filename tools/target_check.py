@@ -17,7 +17,8 @@ a live byte of something else). Three nets:
              taken out, text in quotes included) stands inside FWA( / FWA_TEXT( / FW_FN( / KS_FN(, or is the MCU's
              flash base. For every target, a05 too.
   objects()  the compiled objects: every word of a literal pool (a `.word` of a .text section that no relocation
-             fills) and every movw / movt pair with a value in the stock image's flash or RAM is a value of the
+             fills) and every movw / movt pair with a value in the stock image's flash or RAM (the target's board: 64 KB
+             or 96 KB of RAM, tools/targets board()) is a value of the
              target's table: an address the header gave (bit 0 set for a routine), such an address plus a small
              offset (an array element, a field; EXTENTS for the three large objects), or the base GCC splits
              such an address into (low byte 0, a table address less than 4 KB above it). Anything else is named
@@ -51,11 +52,43 @@ sys.dont_write_bytecode = True
 STOCK_LITERAL = re.compile(r"\b0x(?:08|20)[0-9A-Fa-f]{6}\b")
 WRAPPERS = ("FWA(", "FWA_TEXT(", "FW_FN(", "KS_FN(")
 FLASH_BASE = 0x08000000                 # the MCU's flash (the bootloader's vector table): hardware, not the program
-RAM_LO, RAM_HI = 0x20000000, 0x20010000
+RAM_LO, RAM_HI = 0x20000000, 0x20010000 # the 512 KB board's 64 KB; objects() takes the target's (tools/targets board())
 MAX_OFFSET = 0x400                      # a literal may be a table address plus this much (arrays, record fields)
 # ... and the large stock objects the patch works inside: a05 address -> bytes (fw_api.h: the framebuffer and one past
-# its end, the USB drive's sector buffer, the FIL with its sector buffer)
-EXTENTS = {0x20002BD2: 38400 + 1, 0x2000E8D4: 4096, 0x2000D80C: 4132}
+# its end, the USB drive's sector buffer, the FIL with its sector buffer and one past its end: analyze.c run_fft's loop
+# over the buffer's second half ends at FW_FIL_BUF + 4096 = FIL + 4132, c11 0x2000E9C0, 2026-12-14)
+EXTENTS = {0x20002BD2: 38400 + 1, 0x2000E8D4: 4096, 0x2000D80C: 4132 + 1}
+# ... and the eight string tables (a05 0x08048A70: STR_LANGS x LANG_WORDS words; fw_api.h FW_STR reads the English one
+# by index): their size is the target's own (extents(T)). Seen on c06 (2026-12-14): FW_STR(0xB4) = 0x0804F150, which GCC
+# loads as the base 0x0804F000 + #0x150, a base 1,184 bytes into the tables.
+STRING_TABLES = 0x08048A70
+
+
+def extents(T):
+    """EXTENTS with the string tables at target T's size."""
+    out = dict(EXTENTS)
+    out[STRING_TABLES] = 4 * getattr(T, "STR_LANGS", 8) * getattr(T, "LANG_WORDS", 188)
+    return out
+# Values objects() cannot explain by its rules that were read in the object and found to be the table's (per target:
+# (object, function, value) -> how). Each was read by hand; a new one goes here only after the same reading.
+REVIEWED = {
+    "c11": {
+        # FW_MEAS_ITEM(row - M_ITEMS1, i) (fw_api.h: FWA(0x20001D58) + 0x30 * ch + 4 * i, c11 0x20001EB0): GCC folds the
+        # row's offset into the base, r2 = 0x20001E50 + 0x30 * row with row = M_ITEMS1 (2) or M_ITEMS2 (3), so the
+        # loop starts at 0x20001EB0 / 0x20001EE0 (its end pointers 0x20001EE0 / 0x20001F10 are the same table + offset).
+        # 0x20001E50 is a05's factory copy, hence "stale"; on c11 it is settings +0x98, never used as an address itself.
+        ("scope_lists.o", "meas_value", 0x20001E50): "FW_MEAS_ITEM's base 0x20001EB0 less 2 x 0x30 (GCC)",
+    },
+    "c06": {
+        # FW_CUR_TIME(2) (fw_api.h: FWA(0x20002520) + 0x18 for the AB row, c06 0x20002660 + 0x18): meas_value's
+        # `ldreq r4, =0x20002678; ldrd r0, r1, [r4]` for row M_CAB (read in the object, 2026-12-14). The value equals a05's
+        # own FW_ICON_USB_DRAW (0x20002678), which c06 moves to 0x200027B8, hence "stale"; on c06 it is the cursor block's
+        # word, never FW_ICON_USB_DRAW. (The other three values of the scratch build of c06_tools_port.md 5: analyze.o
+        # run_fft 0x2000E994 is FW_FIL_BUF + 4096 = FIL + 4132, EXTENTS; meter.o mm_unit_text 0x08081708 is a tbb table,
+        # objects(); scope_lists.o popup_draw 0x0804F000 is FW_STR(0xB4) 0x0804F150 split by GCC, extents(T).)
+        ("scope_lists.o", "meas_value", 0x20002678): "FW_CUR_TIME(2) = 0x20002660 + 0x18 (= a05's FW_ICON_USB_DRAW)",
+    },
+}
 
 
 class CheckError(Exception):
@@ -121,8 +154,9 @@ def header_values(build):
     return out
 
 
-def explain(v, known, own, stale=()):
-    """Why a value in the stock ranges is all right, or None. stale: a05 addresses that are something else here."""
+def explain(v, known, own, stale=(), ext=EXTENTS):
+    """Why a value in the stock ranges is all right, or None. stale: a05 addresses that are something else here; ext: the
+    large objects' sizes (EXTENTS, or extents(T) with the target's string tables)."""
     if v in known or (v & ~1) in known:
         return "table"
     if any(lo <= v < hi for lo, hi in own):
@@ -135,16 +169,18 @@ def explain(v, known, own, stale=()):
     if v in stale or (v & ~1) in stale:
         return None                           # an address of the default image that the table moves
     for k, name in known.items():
-        if 0 < v - k <= MAX_OFFSET or (name.startswith("FWA_") and 0 < v - k < EXTENTS.get(int(name[4:], 16), 0)):
+        if 0 < v - k <= MAX_OFFSET or (name.startswith("FWA_") and 0 < v - k < ext.get(int(name[4:], 16), 0)):
             return "table + offset"
     return None
 
 
 def objects(build, tool, T):
     """([(object, section/function, value, why)], [bad ...]): literal pool words and movw/movt values in the stock ranges."""
+    import targets
     known = header_values(build)
     own = [(lo, hi) for _, _, lo, hi in T.REGIONS] + [(T.RAM[2], T.RAM[3]), (T.RAM2[2], T.RAM2[3])]
-    stock = lambda v: T.BASE <= v < T.SLOT_END or FLASH_BASE <= v < T.BASE or RAM_LO <= v < RAM_HI
+    ram_hi = targets.board(T).RAM_END                 # (0x20010000 on the 512 KB board, 0x20018000 on the 1 MB one)
+    stock = lambda v: T.BASE <= v < T.SLOT_END or FLASH_BASE <= v < T.BASE or RAM_LO <= v < ram_hi
     seen, bad = [], []
 
     moved = {}
@@ -152,14 +188,18 @@ def objects(build, tool, T):
         moved.update({a: b for a, b in getattr(T, table, {}).items() if a != b})
     stale = set(moved) - set(known) - {k | 1 for k in known}
 
+    reviewed = REVIEWED.get(getattr(T, "NAME", ""), {})
+    ext = extents(T)
+
     def note(name, where, v):
-        why = explain(v, known, own, stale)
+        why = explain(v, known, own, stale, ext) or ("reviewed" if (name, where, v) in reviewed else None)
         (seen if why else bad).append((name, where, v, why))
 
     for obj in sorted(glob.glob(os.path.join(build, "*.o"))):
         name = os.path.basename(obj)
         section = func = pending = None
         movw = {}
+        bound, table_end = None, -1               # the last `cmp rX, #k`; the end of a tbb / tbh branch table
         for line in run(tool("objdump"), "-dr", "--no-show-raw-insn", obj).splitlines() + [""]:
             if "R_ARM_" in line:                  # the word above is a symbol's address: the linker's, not a literal
                 pending = None
@@ -169,16 +209,26 @@ def objects(build, tool, T):
                 pending = None
             m = re.match(r"Disassembly of section (\S+):", line)
             if m:
-                section, movw = m.group(1), {}
+                section, movw, bound, table_end = m.group(1), {}, None, -1
                 continue
             m = re.match(r"[0-9a-f]+ <(\S+)>:", line)
             if m:
                 func, movw = m.group(1), {}
                 continue
-            m = re.match(r"\s*[0-9a-f]+:\s+(\S+)\s*(.*)", line)
+            m = re.match(r"\s*([0-9a-f]+):\s+(\S+)\s*(.*)", line)
             if not m or section is None or not section.startswith(".text"):
                 continue
-            op, args = m.group(1), m.group(2).split("@")[0].split(";")[0].strip()
+            at, op, args = int(m.group(1), 16), m.group(2), m.group(3).split("@")[0].split(";")[0].strip()
+            if op.startswith(("tbb", "tbh")) and bound is not None and at - bound[1] <= 8:
+                # the branch table behind it: k + 1 bytes (tbb) or halfwords (tbh) for the `cmp rX, #k; bhi` right in
+                # front of it. objdump shows them as .word / .short / .byte: offsets, not addresses (meter.o
+                # mm_unit_text: 0x08081708 = the offsets 08 17 08 08). A tbb without such a bound skips nothing.
+                table_end = at + 4 + (bound[0] + 1) * (2 if op.startswith("tbh") else 1)
+                continue
+            mc = re.match(r"cmp(?:\.w)?$", op) and re.match(r"\w+, #(\d+)$", args)
+            bound = (int(mc.group(1)), at) if mc else bound
+            if op in (".word", ".short", ".byte") and at < table_end:
+                continue
             if op == ".word":
                 v = int(args.split()[0], 16)
                 if stock(v):

@@ -89,5 +89,9 @@ const char *decode_r4_owner(void);
 /* decode_ui.c: the plot screen in place of the scope screen: 0 = off, 1 = FFT, 2 = Bode */
 int  decode_plot(void);
 void decode_plot_set(int m);
+#if defined(FW_TARGET_C11) || defined(FW_TARGET_C06)
+/* decode_ui.c (V11 and V6 only): OWON's own FFT (1) or Wave Calc (2) is on, 0 = neither */
+int  decode_stock_plot(void);
+#endif
 
 #endif

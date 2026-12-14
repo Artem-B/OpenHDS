@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Release files for every model: one patch file per model and one patcher page that holds them all.
 
-    python tools/make_release.py BUILD.upp OWON_FOLDER OUT_FOLDER
+    python tools/make_release.py BUILD.upp OWON_FOLDER OUT_FOLDER [--pair STOCK.upp PATCHED.upp STATUS]...
     python tools/make_release.py --sha256 FILE...      only the release notes' SHA-256 block for these files
 
 BUILD.upp      our patched package for the HDS2202S (fw/build/usb/Scope.upp of tools/build_patch.py)
@@ -16,6 +16,19 @@ OUT_FOLDER     gets OpenHDS_patcher_build<N>.html (all patches inside: the one f
                the page and the zip as a block for the release notes (not a release file: a release has exactly three).
                The SHA-256 of every file written is printed at the end. `--sha256` makes the same block for any files:
                the app zip is made after this, and the notes list all three of a release's files.
+
+--pair         one more patch, for a program that is not BUILD.upp's: PATCHED.upp is our build for exactly STOCK.upp
+               (another board or firmware line, built with its own target: tools/build_patch.py --target). Both must
+               say the same model and version, PATCHED.upp must leave the FPGA slot empty and be built on STOCK.upp's
+               program. STATUS is its text in models.md and behind the patch's name, which the page shows ("untried on a
+               real scope"). The page finds every patch by the
+               SHA-256 of the file it is given, so two files of one model name (two versions) never get each other's.
+               `--pair` is for a STOCK.upp that is not OWON's file (the scope's own program packed from a backup): the
+               page and models.md say so. `--pair-owon` takes the same three and is for a STOCK.upp that is OWON's
+               own package: it is named like every other OWON file.
+
+BUILD.upp is only ever paired with an OWON file of the program it is built on: a file whose program is another one is
+left out, also when it carries BUILD.upp's own model name (an HDS242S on V8 and one on V11 are different programs).
 
 The HDS2202S package is used as it is (the one installed on the scope this project is developed on); every other
 model's package comes from tools/model_package.py (the same program, that model's name and version, cut to the
@@ -40,7 +53,8 @@ REPORTED = {"HDS242S_1": ("V8.8.2", "https://github.com/FromAtotheZ/OpenHDS/issu
 # series, model; the version box holds "V" and the wanted major version, e.g. V8; tab "Latest Firmware")
 DISPLAY = {"HDS2202S_LS": "HDS2202S", "HDS2202SE_LS": "HDS3202S", "HDS2202_LS": "HDS2202", "HDS2102S_LS": "HDS2102S",
            "HDS2102SE_LS": "HDS310S", "HDS2102_LS": "HDS2102", "HDS242S_1": "HDS242S", "HDS242_1": "HDS242",
-           "HDS272S_1": "HDS272S", "HDS272_1": "HDS272", "HDS272SE_1": "HDS307S"}
+           "HDS272S_1": "HDS272S", "HDS272_1": "HDS272", "HDS272SE_1": "HDS307S",
+           "HDS2202SE_LSc": "HDS320S"}
 # models OWON offers no current file of their own for: name -> (the model whose file it is made from, its version start,
 # the condition shown with it). OWON's files of one version differ only in the model name (S or not, 42 or 72: same
 # program, same FPGA bitstream; analysis in analysis/firmware_compare), and there is no HDS272S V8 file. A scope on
@@ -72,6 +86,52 @@ def tier(model, version, made_from=None):
         return SAME_FILE_TEXT.format(DISPLAY.get(made_from, made_from))
     known = [m for m, v in TESTED.items() if v == version] + [m for m, (v, _) in REPORTED.items() if v == version]
     return SAME_FILE_TEXT.format(DISPLAY.get(known[0], known[0])) if known else UNTRIED_TEXT
+
+
+def program(plain):
+    """The program section (slot 4) of a decoded update file, or None."""
+    typ, off, size, _ = model_package.sections(plain)[model_package.APP_SLOT]
+    return plain[off:off + size] if typ == 1 and size and off + size <= len(plain) else None
+
+
+BUILT_ON_SHARE = 0.5         # a build keeps most of its stock program's bytes; two different programs share next to none
+
+
+def built_on(patched_plain, stock_plain):
+    """Is this package's program a patched copy of that stock file's program? At least as long, and more than half of
+    the stock program's bytes still in their places (a patch changes sites and fills free areas; another program, also
+    another version for the same model name, has other code everywhere)."""
+    ours, stock = program(patched_plain), program(stock_plain)
+    if not ours or not stock or len(ours) < len(stock):
+        return False
+    same = sum(a == b for a, b in zip(ours, stock))
+    return same > BUILT_ON_SHARE * len(stock)
+
+
+def pair_patch(stock, patched, owon_file=False, status=""):
+    """--pair: -> (model, version, build number, patch) for our build `patched` of exactly `stock` (bytes as on disk).
+    `owon_file` (--pair-owon): `stock` is OWON's own package, so the patch is named like every other OWON file's.
+    `status` goes behind the patch's name, which the page shows before it makes the file."""
+    sp, pp = model_package.decode(stock), model_package.decode(patched)
+    model_package.check(sp, "the pair's stock file")
+    model_package.check(pp, "the pair's patched file")
+    ids = [(model_package.text(x[0xA0:0xC8]), model_package.text(x[4:0x14])) for x in (sp, pp)]
+    if ids[0] != ids[1]:
+        raise model_package.PackageError(f"the pair's files say {ids[0][0]} {ids[0][1]} and {ids[1][0]} {ids[1][1]}: "
+                                         "a scope takes only its own model and version line")
+    if model_package.sections(pp)[0][0] != 0:
+        raise model_package.PackageError("the pair's patched file has its FPGA slot in use: an install would erase the "
+                                         "scope's FPGA flash")
+    if not built_on(pp, sp):
+        raise model_package.PackageError("the pair's patched file is not built on its stock file's program")
+    m = re.search(rb"build=(\d+)", pp)
+    if not m:
+        raise model_package.PackageError("the pair's patched file has no build number in it")
+    model, version = ids[0]
+    n = m.group(1).decode()
+    disp = DISPLAY.get(model, model)
+    source = f"OWON {version}" if owon_file else f"{version} stock package"
+    return model, version, n, fwpatch.make(stock, patched, f"OpenHDS build {n} for the {disp} ({model}, {source})" + (f": {status}" if status else ""))
 
 
 def rank(status):
@@ -106,6 +166,14 @@ def main(argv):
             return 1
         print(sha256_block(argv[1:]), end="")
         return 0
+    pairs = []
+    while "--pair" in argv or "--pair-owon" in argv:
+        k = min(argv.index(o) for o in ("--pair", "--pair-owon") if o in argv)
+        if len(argv) < k + 4:
+            print(f"Not done. {argv[k]} needs STOCK.upp PATCHED.upp STATUS.")
+            return 2
+        pairs.append(tuple(argv[k + 1:k + 4]) + (argv[k] == "--pair-owon",))
+        argv = argv[:k] + argv[k + 4:]
     if len(argv) != 3:
         print(__doc__)
         return 2
@@ -117,7 +185,7 @@ def main(argv):
         print("Not done. The build package has no build number in it.")
         return 1
     n = m.group(1).decode()
-    own_model = model_package.text(b[0xA0:0xC8])
+    own_model, own_version = model_package.text(b[0xA0:0xC8]), model_package.text(b[4:0x14])
     os.makedirs(os.path.join(out, "patches"), exist_ok=True)
     rows, patches, left_out = [], [], []
     for d in sorted(os.listdir(owon)):
@@ -128,7 +196,9 @@ def main(argv):
         sp = model_package.decode(stock)
         model, version = model_package.text(sp[0xA0:0xC8]), model_package.text(sp[4:0x14])
         try:
-            package = build if model == own_model else model_package.make(build, stock)
+            if not built_on(b, sp):
+                raise model_package.PackageError("OWON's file does not carry the stock program our patch is built on")
+            package = build if (model, version) == (own_model, own_version) else model_package.make(build, stock)
         except model_package.PackageError as e:
             left_out.append(f"{model} {version}: {e}")
             continue
@@ -158,7 +228,25 @@ def main(argv):
                          f"{head}_build{n}{tail}"))
     if not patches:
         print("Not done. No OWON file in the folder carries the program our patch is built on.")
+        for x in left_out:
+            print(f"  left out: {x}")
         return 1
+    for stock_file, patched_file, status, owon_file in pairs:
+        try:
+            stock = open(stock_file, "rb").read()
+            model, version, n2, patch = pair_patch(stock, open(patched_file, "rb").read(), owon_file, status)
+        except (model_package.PackageError, fwpatch.PatchError, OSError) as e:
+            print(f"Not done. --pair {stock_file}: {e}")
+            return 1
+        disp = DISPLAY.get(model, model)
+        name = (f"{disp}_build{n2}_needs-OWON-{entry(model, version)}" if owon_file
+                else f"{disp}_build{n2}_needs-{version}-stock-package")
+        open(os.path.join(out, "patches", name + ".hdspatch"), "wb").write(patch)
+        patches.append(patch)
+        rows.append((f"{disp} ({version})", model, f"OWON's {version} package" if owon_file
+                     else f"the {version} stock package (not an OWON download)", len(stock),
+                     hashlib.sha256(stock).hexdigest(), status, name))
+        print(f"  {name}.hdspatch  {len(patch):,} bytes  ({status})")
     html = fwpatch.page(patches)
     page = os.path.join(out, f"OpenHDS_patcher_build{n}.html")
     open(page, "w", encoding="utf-8", newline="\n").write(html)

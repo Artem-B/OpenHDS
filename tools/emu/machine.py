@@ -122,6 +122,7 @@ class Machine:
         and replies that are shown to others (`*IDN?`, the About box)."""
         self.image = package if isinstance(package, F.Image) else F.load_image(package)
         T = self.t = self.image.target  # the addresses of the stock program this image is (firmware.Target)
+        B = self.board = T.BOARD        # its memory map (firmware.Board): the 512 KB board, or the 1 MB one of C06
         self.log = log if log is not None else sys.stderr
         self.pass_ms = pass_ms
         self.trace = trace
@@ -147,16 +148,19 @@ class Machine:
         self.boot_seconds = 0.0
 
         uc = self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
-        uc.mem_map(F.FLASH_LO, F.DATA_PAGES - F.FLASH_LO, UC_PROT_READ | UC_PROT_EXEC)
-        uc.mem_map(F.DATA_PAGES, F.FLASH_LO + F.FLASH_SIZE - F.DATA_PAGES, UC_PROT_READ | UC_PROT_WRITE)
-        flash = bytearray(b"\xff" * F.FLASH_SIZE)
-        if os.path.exists(F.FLASH_BACKUP):
-            flash[:] = F.read_file(F.FLASH_BACKUP)[:F.FLASH_SIZE]
+        uc.mem_map(F.FLASH_LO, B.DATA_PAGES - F.FLASH_LO, UC_PROT_READ | UC_PROT_EXEC)
+        uc.mem_map(B.DATA_PAGES, F.FLASH_LO + B.FLASH_SIZE - B.DATA_PAGES, UC_PROT_READ | UC_PROT_WRITE)
+        flash = bytearray(b"\xff" * B.FLASH_SIZE)
+        made_up_info = {}
+        if B.FLASH_BACKUP is None:      # a board no unit of which has been read out: data pages made up (firmware.py)
+            flash, made_up_info = F.made_up_flash(B, T)
+        elif os.path.exists(B.FLASH_BACKUP):
+            flash[:] = F.read_file(B.FLASH_BACKUP)[:B.FLASH_SIZE]
         else:
-            self.note(f"no flash backup at {F.FLASH_BACKUP}: the factory block (model, calibration) is erased")
-        flash[F.BASE - F.FLASH_LO:F.BASE - F.FLASH_LO + len(self.image.data)] = self.image.data
+            self.note(f"no flash backup at {B.FLASH_BACKUP}: the factory block (model, calibration) is erased")
+        flash[B.BASE - F.FLASH_LO:B.BASE - F.FLASH_LO + len(self.image.data)] = self.image.data
         if model:
-            info = F.DATA_PAGES + 0x800 - F.FLASH_LO              # the factory block, 0x0807D800
+            info = B.FACTORY - F.FLASH_LO                         # the factory block, 0x0807D800 (1 MB board: 0x080FD000)
             for off, text in ((0x3C, model[0]), (0x50, model[1])):
                 raw = text.encode("ascii")
                 assert len(raw) < 20, text
@@ -165,19 +169,24 @@ class Machine:
             if text:
                 raw = text.encode("ascii")
                 assert len(raw) < 20, text
-                at = F.DATA_PAGES + 0x800 - F.FLASH_LO + off
+                at = B.FACTORY - F.FLASH_LO + off
                 flash[at:at + 20] = raw + bytes(20 - len(raw))
         uc.mem_write(F.FLASH_LO, bytes(flash))
         # what the booted state depends on besides the image: everything in flash that is not the image
-        self._inputs_crc = zlib.crc32(bytes(flash[:F.BASE - F.FLASH_LO]) + bytes(flash[F.DATA_PAGES - F.FLASH_LO:]))
-        uc.mem_map(F.RAM_LO, F.RAM_SIZE, UC_PROT_READ | UC_PROT_WRITE)
+        self._inputs_crc = zlib.crc32(bytes(flash[:B.BASE - F.FLASH_LO]) + bytes(flash[B.DATA_PAGES - F.FLASH_LO:]))
+        uc.mem_map(F.RAM_LO, B.RAM_SIZE, UC_PROT_READ | UC_PROT_WRITE)
         uc.mem_map(F.EXMC_LO, F.EXMC_SIZE, UC_PROT_READ | UC_PROT_WRITE)
         uc.mem_map(F.INFO_LO, F.INFO_SIZE, UC_PROT_READ | UC_PROT_WRITE)
         uc.mem_write(F.INFO_LO, b"\xff" * F.INFO_SIZE)
-        for path, addr in ((F.DEVICE_INFO, 0x1FFFF7E0), (F.OPTION_BYTES, 0x1FFFF800)):
-            if os.path.exists(path):
-                uc.mem_write(addr, F.read_file(path)[:0x20])
-                self._inputs_crc = zlib.crc32(F.read_file(path)[:0x20], self._inputs_crc)
+        for path, addr in ((B.DEVICE_INFO, 0x1FFFF7E0), (B.OPTION_BYTES, 0x1FFFF800)):
+            if path is None:
+                data = made_up_info[addr]
+            elif os.path.exists(path):
+                data = F.read_file(path)[:0x20]
+            else:
+                continue
+            uc.mem_write(addr, data)
+            self._inputs_crc = zlib.crc32(data, self._inputs_crc)
         uc.mem_map(F.EMU_LO, F.EMU_SIZE, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_write(TRAP, b"\xfe\xe7")
         uc.mem_write(TICK_LOOP, bytes.fromhex("a847013cfcd1fee7"))
@@ -203,7 +212,7 @@ class Machine:
                            (11, "SVCall"), (12, "DebugMon"), (14, "PendSV")) if self.image.vector(n)}
         for addr in (T.MAIN_LOOP, TRAP, TICK_DONE, T.DELAY_MS, T.USB_HOST_CHECK, *self._handlers):
             uc.hook_add(UC_HOOK_CODE, self._on_stop, begin=addr, end=addr)
-        uc.hook_add(UC_HOOK_CODE, self._on_stop, begin=F.FLASH_LO, end=F.BASE - 1)     # the bootloader
+        uc.hook_add(UC_HOOK_CODE, self._on_stop, begin=F.FLASH_LO, end=B.BASE - 1)     # the bootloader
         uc.hook_add(UC_HOOK_MEM_UNMAPPED | UC_HOOK_MEM_PROT, self._on_bad_access)
         for addr, fn in ((T.DISK_READ, self._disk_read), (T.DISK_WRITE, self._disk_write),
                          (T.DISK_ERASE4K, self._disk_erase), (T.DISK_JEDEC, self._disk_jedec),
@@ -287,8 +296,9 @@ class Machine:
     def _on_bad_access(self, uc, access, addr, size, value, _):
         what = ("write" if access in (UC_MEM_WRITE_UNMAPPED, UC_MEM_WRITE_PROT) else
                 "instruction fetch" if access in (UC_MEM_FETCH_UNMAPPED, UC_MEM_FETCH_PROT) else "read")
-        where = ("the application's flash" if F.BASE <= addr < F.DATA_PAGES else
-                 "RAM (not executable)" if F.RAM_LO <= addr < F.RAM_LO + F.RAM_SIZE else "nothing")
+        B = self.board
+        where = ("the application's flash" if B.BASE <= addr < B.DATA_PAGES else
+                 "RAM (not executable)" if F.RAM_LO <= addr < F.RAM_LO + B.RAM_SIZE else "nothing")
         self._bad_access = f"{what} of {size} byte{'s' if size != 1 else ''} at {addr:#010x} ({where} is there)"
         return False
 
@@ -343,7 +353,7 @@ class Machine:
 
     def _on_block(self, uc, addr, size, _):         # trace=True: a block that starts right after a `bl` was a call
         lr = uc.reg_read(A.UC_ARM_REG_LR) & ~1
-        if lr == self._prev_end and F.BASE <= addr < F.FLASH_LO + F.FLASH_SIZE:
+        if lr == self._prev_end and self.board.BASE <= addr < F.FLASH_LO + self.board.FLASH_SIZE:
             self.calls.append((addr, lr, uc.reg_read(A.UC_ARM_REG_SP)))
         self._prev_end = addr + size
 
@@ -361,10 +371,12 @@ class Machine:
             self.uc.emu_stop()
 
     def erase_flash_page(self, addr):
-        """FMC page erase (2 KB pages), asked for through FMC_CTL."""
-        page = addr & ~0x7FF
-        if F.DATA_PAGES <= page < F.FLASH_LO + F.FLASH_SIZE:
-            self.uc.mem_write(page, b"\xff" * 0x800)
+        """FMC page erase, asked for through FMC_CTL0 (or FMC_CTL1, bank 1 of a 1 MB part): 2 KB pages, 4 KB in bank 1."""
+        B = self.board
+        size = B.page_size(addr)
+        page = addr & ~(size - 1)
+        if B.DATA_PAGES <= page < F.FLASH_LO + B.FLASH_SIZE:
+            self.uc.mem_write(page, b"\xff" * size)
         elif self._event is None:
             self._event = ("fault", f"the firmware erases flash page {page:#010x}, outside its data pages")
             self.uc.emu_stop()
@@ -429,7 +441,7 @@ class Machine:
                     self._skip = at
                 elif at in self._handlers:
                     self._fault("handler", f"the firmware reached its {self._handlers[at]} handler")
-                elif F.FLASH_LO <= at < F.BASE:
+                elif F.FLASH_LO <= at < self.board.BASE:
                     self._fault("bootloader", "the firmware jumped into the bootloader (a restart); the bootloader "
                                               "is not emulated")
                 else:
@@ -596,9 +608,10 @@ class Machine:
         """Everything that makes up the machine's state, as a picklable dict (see restore)."""
         if self._disk_copy is None:
             self._disk_copy = zlib.compress(bytes(self.disk), 1)
+        B = self.board
         return {"regs": [self.uc.reg_read(r) for r in _REGS],
-                "ram": self.rd(F.RAM_LO, F.RAM_SIZE),
-                "data_pages": self.rd(F.DATA_PAGES, F.FLASH_LO + F.FLASH_SIZE - F.DATA_PAGES),
+                "ram": self.rd(F.RAM_LO, B.RAM_SIZE),
+                "data_pages": self.rd(B.DATA_PAGES, F.FLASH_LO + B.FLASH_SIZE - B.DATA_PAGES),
                 "exmc": self.rd(F.EXMC_LO, F.EXMC_SIZE),
                 "fpga": self.fpga.get_state(), "periph": self.periph.get_state(), "scs": dict(self.scs.reg),
                 "disk": self._disk_copy, "ms": self.ms, "passes": self.passes, "usb_in": bytes(self.usb_in),
@@ -608,7 +621,7 @@ class Machine:
         for r, v in zip(_REGS, st["regs"]):
             self.uc.reg_write(r, v)
         self.wr(F.RAM_LO, st["ram"])
-        self.wr(F.DATA_PAGES, st["data_pages"])
+        self.wr(self.board.DATA_PAGES, st["data_pages"])
         self.wr(F.EXMC_LO, st["exmc"])
         self.fpga.set_state(st["fpga"])
         self.periph.set_state(st["periph"])
@@ -651,7 +664,7 @@ class Machine:
             raise ValueError("a USB packet carries 1..64 bytes")
         T = self.t
         dev = self.rd32(T.USB_DEV)
-        if not F.RAM_LO <= dev < F.RAM_LO + F.RAM_SIZE or self.rd8(T.SETTINGS + T.USB_MODE_OFF) != 1:
+        if not F.RAM_LO <= dev < F.RAM_LO + self.board.RAM_SIZE or self.rd8(T.SETTINGS + T.USB_MODE_OFF) != 1:
             raise RuntimeError("USB is not the command device (drive mode, or not started yet)")
         self.wr(T.USB_RX_BUF, data)
         self.uc.mem_write(dev + T.USB_RX_COUNT_OFF, struct.pack("<H", len(data)))
@@ -738,9 +751,10 @@ class Machine:
 
     def _is_return_address(self, value):
         """An odd address in the application whose preceding instruction is a bl / blx."""
-        if not value & 1 or not F.BASE + 4 <= value < F.BASE + len(self.image.data):
+        base = self.board.BASE
+        if not value & 1 or not base + 4 <= value < base + len(self.image.data):
             return False
-        a = (value & ~1) - F.BASE
+        a = (value & ~1) - base
         d = self.image.data
         hi, lo = struct.unpack_from("<HH", d, a - 4)
         if hi & 0xF800 == 0xF000 and lo & 0xD000 == 0xD000:       # bl

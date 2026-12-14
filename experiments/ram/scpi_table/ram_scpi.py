@@ -39,8 +39,9 @@ VECTORS = 0x130                                 # the vector table at the start 
 
 
 def select(name=E.targets.DEFAULT):
-    """Use target `name` here and in scpi_emu."""
+    """Use target `name` here and in scpi_emu (and the target's RAM in static_scan)."""
     t = E.select(name)
+    static_scan.RAM_HI = E.RAM_LO + E.RAM_SIZE       # (0x20010000 on the 512 KB board, 0x20018000 on the 1 MB one)
     globals().update({n: getattr(t.SCPI_REWORK, n) for n in vars(t.SCPI_REWORK) if n.isupper()})
     globals()["MAX_NODES"] = t.SCPI_MAX_NODES
     return t

@@ -13,6 +13,10 @@
                   written past those forms stops the build (tools/target_check.py sources()); for every target but
                   a05 the objects and the patched image are checked against the table as well (objects(), image()).
                   a08 = OWON's HDS2102S_LS V4.10.0: analysis/firmware_compare/a08_port.md (never on a scope yet).
+                  A table of the 1 MB / 96 KB board (application at 0x0800D000: c06 = OWON's V6.1.0) names its board
+                  facts at its top (tools/targets/__init__.py board(); a05 and a08 have the 512 KB board's by default);
+                  an app-only stock package (STOCK_FPGA None) gives only usb/Scope.upp. analysis/firmware_compare/
+                  c06_tools_port.md says what was generalised for it.
   --out DIR       the build folder (default: fw/build for a05, fw/build_<target> for another target)
   --build-id N    the build id compiled into the patch (default: the seconds since 2026-01-01 00:00 UTC, now);
                   the same sources with the same id give the same package, byte for byte
@@ -26,7 +30,7 @@ Patches (addresses in analysis/NOTES.md):
   1. code in nine regions of the stock image that an English-only build does not need (fw/link.ld):
      CJK fonts, 2-byte UTF-8 glyphs, the generator's Bessel tables, and from step 5 on the strings
      of the seven other languages (the string pool) and the end of the application slot behind the
-     stock image. The image is therefore the whole slot, 0x70800 bytes.
+     stock image. The image is therefore the whole slot, 0x70800 bytes (SLOT_END - BASE of the target).
   2. the 8 string tables -> the English table, with the 154 English strings that only those tables
      point at moved into three small pieces of the string pool (the rest of the pool is code
      regions); 4 zero bytes at the start of the two CJK code-point lists, whose bodies are code
@@ -98,17 +102,29 @@ TARGET = None
 
 
 def select(name=targets.DEFAULT):
-    """Make target `name` the one this module builds for: its table's names become this module's."""
-    global TARGET
+    """Make target `name` the one this module builds for: its table's names become this module's, and BOARD its board
+    (tools/targets board(): the flash and RAM, the slot, the data pages; a05's and a08's are the 512 KB / 64 KB one)."""
+    global TARGET, BOARD
     t = targets.load(name)
     regions = [r[0] for r in t.REGIONS]
     for what, region in [("the first region, .data's load region and every new file's home", "FLASH"), ("TAIL", t.TAIL),
-                         ("FAR_REGION", t.FAR_REGION), ("SCPI_TABLE_REGION", t.SCPI_TABLE_REGION)] +             [(f"HOME of {stem}.c (tools/build_patch.py)", r) for stem, r in HOME.items()]:
+                         ("FAR_REGION", t.FAR_REGION), ("SCPI_TABLE_REGION", t.SCPI_TABLE_REGION)]:
         if region not in regions:
             raise targets.TargetError(f"target {name!r}: REGIONS has no {region} ({what})")
+    board = targets.board(t)                     # (raises TargetError if the table's board facts do not fit together)
     globals().update({n: getattr(t, n) for n in dir(t) if n.isupper()})
-    TARGET = t
+    TARGET, BOARD = t, board
     return t
+
+
+def home(stem, name):
+    """The region an input section of object `stem` starts in (place): .text4* in FAR_REGION, else the object's HOME.
+    A HOME region the target does not have (a table of the 1 MB board may have other regions than a05's FLASH2 ..
+    FLASH4: HOOK, its REGIONS decide) is no home: the section starts in FLASH like every new file's."""
+    if name.startswith(".text4"):
+        return FAR_REGION
+    r = HOME.get(stem, "FLASH")
+    return r if any(r == n for n, _, _, _ in REGIONS) else "FLASH"
 
 
 SCPI_DIR = os.path.join(WS, "experiments", "ram", "scpi_table")
@@ -173,10 +189,38 @@ def bl(src, dst, link=True):
 # a08: the RAM above the stock stack is 304 bytes, S has 520. So S goes to RAM2, which the stock start-up code
 # zeroes (nothing of S outlives a restart there), and the packet log gives up 36 of its 128 entries (432 bytes)
 # to make room for it: RAM2 has 3,128 bytes, the rest of the patch uses 3,008 on a05.
+# c06 (OWON's V6.1.0, the 1 MB / 96 KB board): 56 bytes of RAM above the stock stack (SP 0x20017FC8), and the SCPI tree's
+# RAM is a08's size (131 node records, 3,128 bytes from 0x20000E3C: analysis/firmware_compare/v6_hds200_v6.1.0.md 4), so
+# a08's choice. HOOK: DERIVED from those facts before tools/targets/c06.py existed; the build checks it against the
+# table's RAM / RAM2 (S must be RAM2's first object, every section must fit its region) and stops if it does not hold.
+# c11 (OWON's V11.0.0 of the HDS242S_1, the 1 MB / 96 KB board): only 8 bytes of RAM above the stock stack (SP 0x20017FF8,
+# tools/targets/c11.py RAM), where a08 and c06 keep 16 bytes of small variables. So S AND every other variable of the patch
+# go into RAM2 (3,128 bytes from 0x20000E44, BSS_REGION below: the stock start-up zeroes it, nothing outlives a restart,
+# as on a08), and the packet log gives up 38 entries (12 bytes each) so that the whole of it fits with room to spare
+# (analysis/firmware_compare/c11_table.md "RAM", c11_port.md). The 8 bytes above the stack stay unused.
 TARGET_OPTIONS = {
     "a08": {"FW_STATE_RAM2": "1", "FW_PLOG_MAX": "92u"},
+    "c06": {"FW_STATE_RAM2": "1", "FW_PLOG_MAX": "92u"},
+    "c11": {"FW_STATE_RAM2": "1", "FW_PLOG_MAX": "90u"},
 }
 DEFAULT_OPTIONS = {"FW_PLOG_MAX": "128u"}
+# Where the patch's ordinary .bss goes (fw/link.ld `> RAM_BSS`, an alias memory.ld sets): the region RAM above the stock
+# stack, except on the targets named here, whose .bss lies in RAM2 right behind .bss2 (S first, then what fw/ram2.h marks,
+# then the rest). A target named here also needs FW_STATE_RAM2 (S cannot be the first object of RAM then).
+# c06 (2026-12-14): 56 bytes lie above its stack, but RAM2 has room (no meter of ours there: fw/meter.c), and in RAM2
+# every variable starts at 0 on every start (the stock zero fill) and lives in the one region whose freedom from stock
+# writes is checked (the emulator's watchpoints, analysis/firmware_compare/c06_port.md): the 56 bytes stay unused.
+BSS_REGION = {"c06": "RAM2", "c11": "RAM2"}
+# Objects whose code must lie inside the stock image's free regions, never in the target's TAIL (the end of the slot
+# behind the stock image), per target. c06 (OWON's V6.1.0, 2026-12-14): no bootloader of that board has been read, so
+# whether its bootloader erases and programs the tail as V11's does (tools/targets/c06.py SLOT_END: UNSURE) is not known.
+# These objects hold everything of the patch that runs before it has set itself up after the safe-mode window, or in
+# safe mode: the hooks of the display task, the key task, set_pixel, the main loop and the wave file (decode_ui,
+# strip_pixel, strips, wave_csv, meter's stubs), the start-up's keepset, the theme registers the main loop writes from
+# its first pass (theme), and the restart that is the way back (reboot). They are placed first, outside the tail, and
+# the build stops if they do not fit there (place); the link is checked for it (tail_check). What the tail then holds
+# runs only after the set-up, never in safe mode (checked in the emulator: c06_port.md).
+IN_IMAGE = {"c06": ("decode_ui", "strip_pixel", "strips", "wave_csv", "meter", "keepset", "theme", "reboot")}
 STOCK_ADDRESS = r"0x(?:08|20)[0-9A-Fa-f]{6}"       # how the sources write an address of the stock image (flash, RAM)
 
 
@@ -202,6 +246,17 @@ def target_address(a):
     return None
 
 
+def shift_steps(shift):
+    """A table's STRING_SHIFT / POPUP_SHIFT / REGION_SHIFT as a list of steps [(first number, by how much), ...]: None or
+    () -> [], one step (first, by) -> [(first, by)], a tuple of steps ((first, by), ...) -> them (c11's STRING_SHIFT has
+    two steps, the form every table's POPUP_SHIFT has)."""
+    if not shift:
+        return []
+    if all(isinstance(x, int) for x in shift):
+        return [tuple(shift)]
+    return [tuple(step) for step in shift]
+
+
 def shift_macro(arg, steps):
     """`(arg)` or `((arg) + ((arg) >= a ? da : (arg) >= b ? db : 0))` for steps [(first number, by how much), ...]."""
     if not steps:
@@ -218,18 +273,28 @@ def write_target_header(folder):
     number the one the sources held before there was a second target. Returns {a05 address: this target's}."""
     default = TARGET.NAME == targets.DEFAULT
     used = source_addresses()
-    missing = sorted(s for s in used if target_address(int(s, 16)) is None)
+    # An address the table names with the value None has no counterpart in the target's image (c06: three of the
+    # multimeter's): it gets no FWA_ name, so a source that is compiled for the target and uses it stops the compile
+    # (an undeclared FWA_0x...), while a definition that stays unused - fw_api.h's - does not. Any other address the
+    # table lacks stops the build here, as before.
+    none = {s for s in used if not default and any(int(s, 16) in getattr(TARGET, t, {}) and getattr(TARGET, t)[int(s, 16)] is None
+                                                    for t in ("FW_ROUTINES", "FW_RAM", "FW_FLASH", "FW_EXTRA"))}
+    missing = sorted(s for s in used if target_address(int(s, 16)) is None and s not in none)
     if missing:
         sys.exit(f"tools/targets/{TARGET.NAME}.py has no address for " +
                  ", ".join(f"{s} ({', '.join(sorted(set(used[s])))})" for s in missing))
+    if none:
+        print(f"no counterpart in the {VERSION} image (None in tools/targets/{TARGET.NAME}.py): " +
+              ", ".join(f"{s} ({', '.join(sorted(set(used[s])))})" for s in sorted(none)) +
+              ": not defined in fw_target.h, so no source compiled for this target may use them")
     if STRINGS != LANG_WORDS:
         sys.exit(f"tools/targets/{TARGET.NAME}.py: STRINGS and LANG_WORDS differ")
     opts = dict(DEFAULT_OPTIONS, **TARGET_OPTIONS.get(TARGET.NAME, {}))
     lines = [f"/* written by tools/build_patch.py from tools/targets/{TARGET.NAME}.py: what fw/fw_port.h describes */",
              f"#define FW_TARGET_{TARGET.NAME.upper()} 1",
-             f"#define FW_SID(n) {shift_macro('n', [STRING_SHIFT] if STRING_SHIFT else [])}",
-             f"#define FW_POP(id) {shift_macro('id', list(POPUP_SHIFT))}",
-             f"#define FW_REGION(r) {shift_macro('r', [REGION_SHIFT] if REGION_SHIFT else [])}",
+             f"#define FW_SID(n) {shift_macro('n', shift_steps(STRING_SHIFT))}",
+             f"#define FW_POP(id) {shift_macro('id', shift_steps(POPUP_SHIFT))}",
+             f"#define FW_REGION(r) {shift_macro('r', shift_steps(REGION_SHIFT))}",
              f"#define FW_STR_FIRST {ENGLISH * LANG_WORDS}",
              f"#define FW_STR_NONE 0x{STRINGS:02X}",
              f"#define FW_SETUP_N 0x{SETTINGS_SETUP_N:X}u",
@@ -240,9 +305,15 @@ def write_target_header(folder):
         lines.append("#define FW_KEY_REMOTE_LATE 1")
     if KEY_REMOTE_STEPS is not None:
         lines.append(f"#define FW_KEY_REMOTE_STEPS (*(volatile int8_t *)0x{KEY_REMOTE_STEPS:08X})")
+    for name, macro in (("STOCK_FFT_ON", "FW_STOCK_FFT_ON"), ("STOCK_WCALC_ON", "FW_STOCK_WCALC_ON"),
+                        ("STOCK_MEASURE_KEY0", "FW_STOCK_MEASURE_KEY0")):
+        if getattr(TARGET, name, None) is not None:          # (a stock FFT / Wave Calc of the image's own: c11 only)
+            lines.append(f"#define {macro} (*(volatile uint8_t *)0x{getattr(TARGET, name):08X})")
     lines += [f"#define {name} {value}" for name, value in sorted(opts.items())]
     table = {}
     for s in sorted(used, key=lambda s: (int(s, 16), s)):
+        if s in none:                             # (no name: a use stops the compile, above)
+            continue
         table[int(s, 16)] = target_address(int(s, 16))
         lines.append(f"#define FWA_{s} " + (s if default else f"0x{table[int(s, 16)]:08X}"))
     with open(os.path.join(folder, "fw_target.h"), "w", encoding="utf-8", newline="\n") as f:
@@ -264,6 +335,16 @@ def input_sections(obj):
     return out
 
 
+def bss_region():
+    """The region (a REGIONS-style tuple: RAM or RAM2) that the patch's ordinary .bss is linked into (BSS_REGION)."""
+    name = BSS_REGION.get(TARGET.NAME, RAM[0])
+    if name not in (RAM[0], RAM2[0]):
+        sys.exit(f"BSS_REGION[{TARGET.NAME!r}] = {name!r}: neither {RAM[0]} nor {RAM2[0]}")
+    if name == RAM2[0] and "FW_STATE_RAM2" not in TARGET_OPTIONS.get(TARGET.NAME, {}):
+        sys.exit(f"BSS_REGION[{TARGET.NAME!r}] puts .bss into {RAM2[0]}: the state block S must be there too (FW_STATE_RAM2)")
+    return RAM2 if name == RAM2[0] else RAM
+
+
 def write_link_parts(folder):
     """The two pieces of fw/link.ld that depend on the stock image, written into `folder` from the target's table
     (the link is given the folder with -L): memory.ld, the MEMORY block (REGIONS, RAM, RAM2), and text_sections.ld,
@@ -272,7 +353,8 @@ def write_link_parts(folder):
     with open(os.path.join(folder, "memory.ld"), "w", encoding="utf-8", newline="\n") as f:
         f.write(f"/* written by tools/build_patch.py from tools/targets/{TARGET.NAME}.py (REGIONS, RAM, RAM2) */\nMEMORY\n{{\n"
                 + "".join(f"    {name + ' (' + mode + ')':12} : ORIGIN = 0x{lo:08X}, LENGTH = 0x{hi:08X} - 0x{lo:08X}\n"
-                          for name, mode, lo, hi in rows) + "}\n")
+                          for name, mode, lo, hi in rows) + "}\n"
+                + f"REGION_ALIAS(\"RAM_BSS\", {bss_region()[0]});    /* where .bss goes (build_patch.py BSS_REGION) */\n")
     with open(os.path.join(folder, "text_sections.ld"), "w", encoding="utf-8", newline="\n") as f:
         f.write(f"/* written by tools/build_patch.py from tools/targets/{TARGET.NAME}.py (REGIONS) */\n"
                 + "".join(f"{section:7} : {{ INCLUDE place_{name}.ld  . = ALIGN(4); }} > {name}\n" for name, section, _, _ in REGIONS))
@@ -299,24 +381,28 @@ def place(objs):
     size = {name: hi - lo for name, _, lo, hi in REGIONS}
     used = {name: 0 for name in size}
     lines = {name: [] for name in size}
-    for obj in objs:
-        stem = os.path.basename(obj)[:-2]
+    first = IN_IMAGE.get(TARGET.NAME, ())         # (placed first, and never in TAIL: IN_IMAGE; none on a05 / a08 / c11)
+    stem_of = lambda obj: os.path.basename(obj)[:-2]
+    for obj in [o for o in objs if stem_of(o) in first] + [o for o in objs if stem_of(o) not in first]:
+        stem = stem_of(obj)
+        keep_out = TAIL if stem in first else None
         for name, n, _, align, flags in input_sections(obj):
             if "ALLOC" not in flags or "READONLY" not in flags:
                 continue                          # .data (must be empty: checked after the link), .bss, notes
             if not name.startswith((".text", ".rodata")):
                 sys.exit(f"{stem}.o: section {name}: do not know where it belongs")
-            home = FAR_REGION if name.startswith(".text4") else HOME.get(stem, "FLASH")
+            home_region = home(stem, name)
 
             def end(region):
                 return (used[region] + align - 1) // align * align + n
 
-            if end(home) + MARGIN <= size[home]:
-                region = home
+            if end(home_region) + MARGIN <= size[home_region] and home_region != keep_out:
+                region = home_region
             else:                                 # the region with the least room that still takes it; the end of the slot last
-                fits = [r for r in size if end(r) + MARGIN <= size[r]]
+                fits = [r for r in size if end(r) + MARGIN <= size[r] and r != keep_out]
                 if not fits:
-                    sys.exit(f"{stem}.o: section {name} ({n} bytes) fits no flash region: free "
+                    sys.exit(f"{stem}.o: section {name} ({n} bytes) fits no flash region"
+                             + (f" outside {TAIL} (IN_IMAGE)" if keep_out else "") + ": free "
                              + ", ".join(f"{r} {size[r] - used[r]}" for r in size))
                 region = min(fits, key=lambda r: (r == TAIL, size[r] - used[r]))
             used[region] = end(region)
@@ -325,6 +411,32 @@ def place(objs):
         with open(os.path.join(BUILD, f"place_{region}.ld"), "w", encoding="utf-8") as f:
             f.write(f"/* written by tools/build_patch.py: the input sections of {region} */\n" + "\n".join(text) + "\n")
     return used
+
+
+def tail_check(folder):
+    """For a target in IN_IMAGE: what the link put into the output section of TAIL, from the map ({object: bytes}); stops if
+    any of it is of an IN_IMAGE object. Other targets: None (nothing is read)."""
+    first = IN_IMAGE.get(TARGET.NAME)
+    if first is None:
+        return None
+    section = next(sec for name, sec, _, _ in REGIONS if name == TAIL)
+    held, inside, pending = {}, False, None
+    for line in open(os.path.join(folder, "patch.map"), encoding="utf-8", errors="replace"):
+        if re.match(r"\S", line):                 # an output section's line (or anything else at the margin)
+            inside = line.split()[0] == section
+            pending = None
+            continue
+        if not inside:
+            continue
+        m = re.match(r"\s+(\.\S+)?\s*0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S+\.o)\s*$", line)
+        if m:
+            stem = os.path.basename(m.group(4))[:-2]
+            held[stem] = held.get(stem, 0) + int(m.group(3), 16)
+            if stem in first:
+                sys.exit(f"{TAIL}: {m.group(1) or pending} of {stem}.o is in the tail (IN_IMAGE {TARGET.NAME}: never there)")
+        elif re.match(r"\s+(\.\S+)\s*$", line):
+            pending = line.strip()
+    return held
 
 
 def ram2_users(objs):
@@ -562,6 +674,8 @@ def main():
     sizes = {name: (n, addr) for name, n, addr, _, flags in input_sections(elf) if "ALLOC" in flags and n}
     if sizes.get(".data"):
         sys.exit(".data is not empty - nothing would initialise it on the scope")
+    # (BSS_REGION: .bss lies in RAM2 behind .bss2, and the region RAM holds nothing: checked after the regions)
+    bss_behind = sizes.pop(RAM[1], (0, None)) if bss_region() is RAM2 else None
     for name, section, lo, hi in REGIONS + [RAM, RAM2]:
         n, addr = sizes.pop(section, (0, lo))
         if addr < lo or addr > lo + 7 or addr + n > hi:   # (a start up to 7 bytes in: the alignment of 64-bit fields, as in RAM2)
@@ -569,6 +683,20 @@ def main():
         sizes[name] = (n, addr)
     if set(sizes) != {name for name, _, _, _ in REGIONS + [RAM, RAM2]}:
         sys.exit(f"the link made sections that have no region: {sorted(set(sizes) - {r[0] for r in REGIONS + [RAM, RAM2]})}")
+    in_tail = tail_check(BUILD)                   # (IN_IMAGE targets only: nothing of those objects in the tail)
+    if in_tail is not None:
+        print(f"{TAIL} (the tail; IN_IMAGE {', '.join(IN_IMAGE[TARGET.NAME])} kept out of it): {sum(in_tail.values())} bytes of "
+              + (", ".join(f"{k} {v}" for k, v in sorted(in_tail.items())) or "nothing"))
+    bss_note = ""
+    if bss_behind is not None:                    # .bss right behind .bss2 (up to 7 bytes of alignment), inside RAM2
+        n, addr = bss_behind
+        n2, a2 = sizes[RAM2[0]]
+        addr = a2 + n2 if addr is None else addr
+        if sizes[RAM[0]][0] or addr < a2 + n2 or addr > a2 + n2 + 7 or addr + n > RAM2[3]:
+            sys.exit(f"{RAM[1]}: {n} bytes at {addr:#x} do not fit {RAM2[0]} behind {RAM2[1]} ({n2} bytes at {a2:#x}; "
+                     f"{RAM2[0]} ends at {RAM2[3]:#x}), or {RAM[0]} is not empty")
+        bss_note = (f"; {RAM[1]} {n} bytes in {RAM2[0]} behind it at {addr:#x}: {RAM2[0]} used to {addr + n:#x}, "
+                    f"{RAM2[3] - addr - n} bytes left")
     bss, bss2 = sizes["RAM"][0], sizes["RAM2"][0]
     if bool(bss2) != bool(users):
         sys.exit(f"RAM2 holds {bss2} bytes, but the objects name it from {sorted(users)}")
@@ -580,7 +708,11 @@ def main():
     if undefined:
         sys.exit(f"undefined symbols: {undefined}")
     state_region = RAM2 if "FW_STATE_RAM2" in TARGET_OPTIONS.get(TARGET.NAME, {}) else RAM
-    if syms.get("S") != state_region[2]:          # (tools/emu and tools/device_decode_test.py read the block there)
+    # (tools/emu and tools/device_decode_test.py read the block there.) S is the first object of the region's output
+    # section, which starts at the region's start or at the first boundary of its largest alignment: an 8-byte one when
+    # another object of the section has 64-bit fields (meter.c's block: c11's RAM2 0x20000E44 -> S at 0x20000E48), else
+    # the start (c06, whose RAM2 0x20000E3C holds no meter block: S at 0x20000E3C)
+    if syms.get("S") != sizes[state_region[0]][1] or not state_region[2] <= syms["S"] <= (state_region[2] + 7) & ~7:
         sys.exit(f"the state block S of decode_ui.c is not the first object of {state_region[0]}")
     blobs, free = {}, []
     for name, section, lo, hi in REGIONS:
@@ -593,7 +725,7 @@ def main():
         print(f"  {name:6} {lo:#010x}..{hi:#010x}  {len(blobs[name]):5} of {hi - lo:5} bytes, free {free[-1]:5}")
     print(f"code {' / '.join(str(len(b)) for b in blobs.values())} bytes (free {' / '.join(map(str, free))} = {sum(free)}), "
           f"RAM {bss} of {RAM[3] - RAM[2]} bytes, RAM2 {bss2} of {RAM2[3] - RAM2[2]} bytes"
-          + (f" (used by {', '.join(sorted(users))})" if users else ""))
+          + (f" (used by {', '.join(sorted(users))})" if users else "") + bss_note)
 
     orig = open(stock(STOCK_APP), "rb").read()
     data = open(stock(STOCK_DATA), "rb").read()
@@ -804,16 +936,30 @@ def main():
     stage = os.path.join(BUILD, "upp")
     os.makedirs(stage, exist_ok=True)
     shutil.copy(stock(STOCK_HEADER), os.path.join(stage, "header.bin"))
-    shutil.copy(stock(STOCK_FPGA), os.path.join(stage, "fpga_bitstream.bin"))
     shutil.copy(out_app, os.path.join(stage, "mcu_app.bin"))
     sys.path.insert(0, os.path.join(WS, "tools"))
     import upp_tool
-    upp = os.path.join(BUILD, f"{MODEL}_decode.upp")
-    upp_tool.pack(stage, upp)
+    if STOCK_FPGA:                                # the stock package has an FPGA section: a full package too
+        shutil.copy(stock(STOCK_FPGA), os.path.join(stage, "fpga_bitstream.bin"))
+        upp = os.path.join(BUILD, f"{MODEL}_decode.upp")
+        upp_tool.pack(stage, upp)
+    else:                                         # an app-only stock package (OWON's V6.1.0): STOCK_FPGA None in the table
+        print(f"the stock package of {VERSION} has no FPGA section: no full package, only the USB one")
     # the package for USB updates: app section only, so the bootloader leaves the FPGA's
     # configuration flash alone (it processes only slots whose type is 1)
     os.makedirs(os.path.join(BUILD, "usb"), exist_ok=True)
     upp_tool.pack(stage, os.path.join(BUILD, "usb", "Scope.upp"), app_only=True)
+    if STOCK_UPP is None:                         # no OWON package of the stock program (c11: cut from a unit's dump):
+        # the stock program packed the same way, with the same header (the way back to stock, and the base of a .hdspatch).
+        # Its application is STOCK_APP as it is (STOCK_LEN bytes, checked above); nothing else goes into it.
+        sstage = os.path.join(BUILD, "stock_upp")
+        os.makedirs(sstage, exist_ok=True)
+        shutil.copy(stock(STOCK_HEADER), os.path.join(sstage, "header.bin"))
+        shutil.copy(stock(STOCK_APP), os.path.join(sstage, "mcu_app.bin"))
+        os.makedirs(os.path.join(BUILD, "stock"), exist_ok=True)
+        upp_tool.pack(sstage, os.path.join(BUILD, "stock", "Scope.upp"), app_only=True)
+        print(f"the stock {VERSION} program ({len(orig)} bytes, sha256 {STOCK_SHA256[:16]}...) as stock/Scope.upp, "
+              f"header {STOCK_HEADER}")
     print(f"app {len(img)} bytes, crc32 {zlib.crc32(img):#010x} (original {zlib.crc32(orig):#010x})")
 
 

@@ -1,7 +1,7 @@
 # tools/emu: see a firmware build's screen without the scope
 
-The application image (stock V2.5.1, any build of our patch, or OWON's stock V4.10.0: see "Other
-stock programs") runs in a Cortex-M4 emulator (Unicorn) from its reset vector, with stubs for the hardware around the MCU. Panel keys and USB
+The application image (stock V2.5.1, any build of our patch, OWON's stock V4.10.0, or OWON's stock V6.1.0 for the
+HDS2202SE_LSc on the 1 MB board: see "Other stock programs") runs in a Cortex-M4 emulator (Unicorn) from its reset vector, with stubs for the hardware around the MCU. Panel keys and USB
 commands go through the stock code; the picture is the 4-bit UI layer the firmware pushes to the
 FPGA. Nothing here talks to the real device.
 
@@ -17,7 +17,7 @@ python tools/emu_screen.py --package extracted/mcu_app.bin --key 15 --wait-ms 50
 ```
 
 `--package` takes a `Scope.upp` or a raw application image (458,684 bytes, or 459,656 for stock
-V4.10.0; load address 0x0800C800).
+V4.10.0; load address 0x0800C800; 643,712 for stock V6.1.0, load address 0x0800D000).
 The steps run in the order they are given:
 
 | option | what it does |
@@ -65,9 +65,11 @@ main program plus the interrupts the emulator delivers, see "What is not covered
 ## Other stock programs
 
 `firmware.py` holds one address table per stock program (`Target`): `A05` = V2.5.1 = V4.7.1 = V8.8.2,
-the program our patch is built for, and `A08` = OWON's HDS2102S_LS V4.10.0. `load_image()` tells
+the program our patch is built for, `A08` = OWON's HDS2102S_LS V4.10.0, and `C06` = OWON's V6.1.0 for the
+HDS2202SE_LSc (1 MB board, below). `load_image()` tells
 them apart by the main loop's first call and the SysTick vector (anything else is refused) and sets
-`image.target`; `Machine` takes every address that differs from there (`m.t`). The module-level
+`image.target` (and `image.base`, the board's load address); `Machine` takes every address that differs from there
+(`m.t`, and `m.board` for the memory map). The module-level
 names of `firmware.py` (`F.MAIN_LOOP`, `F.SETTINGS`, ...) stay A05's. All addresses in this file
 are A05's too; `analysis/emu_a08/README.md` has both columns and how each A08 value was verified.
 
@@ -96,6 +98,69 @@ m.rd8(m.t.SETTINGS)                                   # the image's own addresse
 - A08 sends the LCD controller's words to FPGA register 0xFD where A05 uses 0xFC; both are plain
   registers here. Nothing else differed in the hardware the two programs touched
   (`analysis/emu_a08/README.md`).
+
+### C06: OWON's V6.1.0 on the 1 MB board (2026-12-14)
+
+`C06` = OWON's V6.1.0 for the HDS2202SE_LSc (`owon_firmwares/Scope_HDS200_V6.1.0/Scope.upp`, an app-only package),
+linked at 0x0800D000 for the other board generation: 1 MB flash, 96 KB RAM (`firmware.NEW_BOARD`; A05 and A08 run on
+`OLD_BOARD`, the module's names). `target.BOARD` gives `Machine` the memory map: the flash and RAM sizes, the program's
+base, the data pages (parameter page 0x080FC000, factory block 0x080FD000; above 0x08080000 the flash is bank 1 with
+4 KB pages, erased through FMC_CTL1 / FMC_ADDR1), and where the rest of the flash comes from.
+
+```
+python tools/emu/tests/c06_boot.py          # boot, screen, *IDN?, keys in three modes, a whole-slot package -> analysis/firmware_compare/c06_emu/
+python tools/emu_screen.py --package owon_firmwares/Scope_HDS200_V6.1.0/Scope.upp --key 17 --out v6_trigger.png
+```
+
+- No unit of this board has been read out for this project, so its flash outside the program is made up
+  (`firmware.made_up_flash`): the parameter page, and a factory block of 0x698 bytes with the model
+  `HDS2202SE_LSc` / `HDS320S`, version `V6.1.0`, serial `00000000`, an HDS2202S's flag bytes, every language on, and
+  every calibration field 0. The device-information words say 1024 KB flash / 96 KB RAM (the program's flash
+  driver reads the first to choose bank 1). `model=`, `version=`, `serial=` write over the texts as on the old board.
+  `*IDN?` answers `OWON,HDS320S,00000000,V6.1.0`.
+- What it showed (`analysis/firmware_compare/c06_tools_port.md`): the start-up needs nothing that A08 does not; the
+  first start is in Chinese as on every program (settings +8 = 1 for English, as `a08_shots.py` does); with English
+  menus every screen of the walk equals stock A08's (run as an HDS2202SE_LS) pixel for pixel but the multimeter's.
+- Not modelled: V6's multimeter is new code with another protocol on USART1 (it sends nothing first and waits for
+  framed packets: a type byte from a 34-entry table at 0x0807CE0C, the payload length the table gives, a checksum).
+  The emulated chip (A05's) does not answer it, so the multimeter screen shows no reading.
+- `STACK_LO` by rule (the stack taken as 0x400 below the SP, as read from the start-up). `PATCH_STATE` 0x20000E3C: the
+  start of RAM2, where the c06 build (`tools/build_patch.py --target c06`, 2026-12-14) puts S; `PATCH_REGIONS` are
+  `tools/targets/c06.py`'s REGIONS.
+- The bootloader area holds V11's bootloader's two vector words (`C06.BOOT_VECTORS`, the C11 values): ASSUMED, no
+  HDS320S bootloader has been read. They only make the patch's restart land in "the bootloader" as on C11.
+- The patched V6 (`analysis/firmware_compare/c06_port.md`):
+
+```
+python tools/emu/tests/c06_patched.py       # the patch on V6 (fw/build_c06/usb/Scope.upp) against stock V6 and patched A05
+python tools/emu/tests/c06_model_run.py tools/emu/tests/lane_shots.py --package ...   # a script with every machine an HDS320S
+```
+
+  Both set `C06.FACTORY_FLAGS = (0x85, 0x86)` for their machines (OWON's FFT and Wave Calc keys shown, as on the V11
+  unit; what an HDS320S holds there is not known). c06_boot.py keeps the HDS2202S's flag bytes.
+
+### C11: OWON's V11.0.0 of the HDS242S_1 on the 1 MB board (2026-12-14)
+
+`C11` = the program of one owner's full MCU dump (HDS242S_1 V11.0.0), cut out by
+`analysis/firmware_compare/scripts/c11_extract.py` and packed by `tools/build_patch.py --target c11` as
+`fw/build_c11/stock/Scope.upp` (private: never published). The same board as C06 (`NEW_BOARD`); its addresses were
+paired from A08's (`analysis/firmware_compare/scripts/c11_emu_addrs.py`) and read (`analysis/firmware_compare/c11_port.md`).
+
+```
+python tools/emu/tests/c11_boot.py          # stock V11: boot, screen, *IDN?, keys in three modes, OWON's FFT and Wave Calc
+python tools/emu/tests/c11_patched.py       # the patch on V11 (fw/build_c11/usb/Scope.upp) against stock V11 and patched A05
+```
+
+- The flash outside the program is made up as for C06, with the factory block 0x678 bytes, model `HDS242S_1` / `HDS242S`
+  (the display name inferred), version `V11.0.0`, serial `00000000`, calibration 0, and +0x85 / +0x86 = 1 (OWON's FFT and
+  Wave Calc keys shown, as on the dumped unit). Nothing of the dump's own factory block or parameter page is used.
+  `*IDN?` answers `OWON,HDS242S,00000000,V11.0.0`.
+- The bootloader area holds only the dump bootloader's two vector words (SP 0x2000FA68, reset 0x08000145,
+  `C11.BOOT_VECTORS`), so that the patch's restart (`fw/reboot.c`) lands in it and the run ends there as on A05; the
+  bootloader itself is not emulated here (its install routine is, separately:
+  `analysis/firmware_compare/scripts/c11_boot_install.py`).
+- `STACK_LO` by rule (0x400 below the SP 0x20017FF8; c11_port.md). `PATCH_STATE` 0x20000E48: RAM2 0x20000E44's first
+  8-byte boundary, where the c11 build puts S.
 
 ## What the picture is
 
@@ -169,9 +234,9 @@ One line per stub (`hardware.py`, `machine.py`):
 | USB IN | every packet handed to `usbd_ep_send` is recorded (`m.usb_in`) and acknowledged at once |
 | USB host | a start-of-frame interrupt before each look of the firmware for the host (twice per pass): the USB sign is shown |
 | ADC0 | battery full (3300), drift sensor mid-scale |
-| RCU, PMU, SPI, USART, FMC | status bits follow their enable bits / read "ready"; FMC page erase works on the data pages |
+| RCU, PMU, SPI, USART, FMC | status bits follow their enable bits / read "ready"; FMC page erase works on the data pages (bank 1 of a 1 MB part too: FMC_CTL1 / FMC_ADDR1, 4 KB pages) |
 | watchdog | reloaded by the firmware; 19.2 s of firmware time without a reload is a fault |
-| internal flash | bootloader and data pages (model string, serial number, calibration) from `backups/mcu_after_v2.5.1/flash.bin`; without that file the factory block is erased and the firmware does not answer commands |
+| internal flash | bootloader and data pages (model string, serial number, calibration) from `backups/mcu_after_v2.5.1/flash.bin`; without that file the factory block is erased and the firmware does not answer commands. The 1 MB board (C06): no bootloader (erased), data pages made up (`firmware.made_up_flash`, see "C06") |
 
 ### Add a stub
 
@@ -205,7 +270,8 @@ prints it, then runs the same steps again with call tracing and prints the last 
   inside a pass, frame rates, USB transfer times, stack-depth-versus-interrupt questions and races
   cannot be studied here. An interrupt is only ever taken between passes, inside `delay()` or at
   the points named above.
-- **The bootloader** and the update path: a jump below 0x0800C800 ends the run.
+- **The bootloader** and the update path: a jump below the program's base (0x0800C800; 0x0800D000 on the 1 MB
+  board) ends the run.
 - **Settings from a previous session**: the drive starts empty, so the firmware starts from its
   factory defaults (CH1 and CH2 on, 1 V, 1 ms, stock colours, lists on). Set what you need with
   commands. `test_device_screens.py` shows how (`emu_support.DEVICE_SETUP`).

@@ -85,8 +85,12 @@ typedef struct {                                  /* the head of the freed area,
 #define HEAD ((head_t *)(void *)&STRIP_HASH)      /* the hash word is its first word */
 #define FA_BASE ((uint8_t *)HEAD + HEAD_BYTES)
 #ifdef __arm__
+/* strip.h's rule: the hash word is the first aligned word behind the strip buffer (FB + 9600 + 2 where the framebuffer
+ * is at 2 mod 4, as on a05, a08 and c11; FB + 9600 where it is word aligned), and the head and the area behind it end
+ * inside the framebuffer */
 _Static_assert((uintptr_t)FW_FB == STRIP_A_FB && (uintptr_t)fw_render_scope == STRIP_A_RENDER &&
-               STRIP_A_HASH == STRIP_A_FB + STRIP_BUF + 2, "strip.h addresses");
+               STRIP_A_HASH == ((STRIP_A_FB + STRIP_BUF + 3u) & ~3u) &&
+               STRIP_A_HASH + HEAD_BYTES + FA_BYTES <= STRIP_A_FB + 38400u, "strip.h addresses");
 #endif
 _Static_assert(offsetof(head_t, hash) == 0 && sizeof(head_t) <= HEAD_BYTES &&
                FA_BYTES == 38400 - STRIP_BUF - 2 - HEAD_BYTES, "the head of the freed area");

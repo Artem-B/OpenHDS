@@ -38,8 +38,8 @@ PATCHED_UPP = os.path.join(ROOT, "fw", "build", "step1d", "Scope.upp")
 BOOTLOADER = os.path.join(ROOT, "backups", "mcu_20261030_024731", "bootloader_0x08000000.bin")
 DEVICE_FLASH = os.path.join(ROOT, "backups", "mcu_after_v2.5.1", "flash.bin")     # whole flash, read over SWD
 
-FLASH_LO, FLASH_SIZE = 0x08000000, 0x80000
-RAM_LO, RAM_SIZE = 0x20000000, 0x10000
+FLASH_LO, FLASH_SIZE = 0x08000000, 0x80000     # the 512 KB / 64 KB board of a05 and a08; select() sets the target's
+RAM_LO, RAM_SIZE = 0x20000000, 0x10000          # (tools/targets board(): 1 MB / 96 KB for OWON's V6.1.0, c06)
 TRAP = 0x00100000                       # return address for emulated calls (own page, never firmware)
 TRAP_IRQ = 0x00100800                   # return address of an injected tick handler
 
@@ -56,9 +56,11 @@ TARGET = None
 
 def select(name=targets.DEFAULT):
     """Use the addresses of target `name` (tools/targets). The functions here read them when they are called."""
-    global TARGET, BASE, SLOT_END, STOCK_BIN
+    global TARGET, BASE, SLOT_END, STOCK_BIN, FLASH_SIZE, RAM_SIZE
     t = targets.load(name)
     BASE, SLOT_END = t.BASE, t.SLOT_END
+    board = targets.board(t)                    # the flash and the RAM the image runs in (a05, a08: 512 KB, 64 KB)
+    FLASH_SIZE, RAM_SIZE = board.FLASH_SIZE, board.RAM_SIZE
     STOCK_BIN = os.path.join(ROOT, *t.STOCK_APP.split("/"))
     globals().update({n: getattr(t.SCPI_EMU, n) for n in vars(t.SCPI_EMU) if n.isupper()})
     TARGET = t
@@ -142,6 +144,8 @@ def device_runtime_data(upgraded=None):
     """The scope's own runtime data 0x0807D000..0x0807FFFF (system block, factory block with model string and
     calibration), from the SWD backup taken after the V2.5.1 install. upgraded=1 sets the word at +4 as the
     bootloader does after an install; the application then takes its first-start-after-install path."""
+    if FLASH_SIZE != 0x80000:
+        raise ValueError(f"target {TARGET.NAME}: DEVICE_FLASH is a unit of the 512 KB board; none of this board was read out")
     data = bytearray(open(DEVICE_FLASH, "rb").read()[SLOT_END - FLASH_LO:FLASH_SIZE])
     if upgraded is not None:
         struct.pack_into("<I", data, 4, upgraded)
@@ -159,7 +163,7 @@ class Machine:
         uc.mem_map(FLASH_LO, SLOT_END - FLASH_LO, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(SLOT_END, FLASH_LO + FLASH_SIZE - SLOT_END, UC_PROT_READ | UC_PROT_WRITE)
         uc.mem_write(FLASH_LO, b"\xff" * FLASH_SIZE)
-        if bootloader and os.path.exists(BOOTLOADER):
+        if bootloader and os.path.exists(BOOTLOADER) and FLASH_SIZE == 0x80000:   # (the a05 unit's: the 512 KB board's)
             uc.mem_write(FLASH_LO, open(BOOTLOADER, "rb").read()[:base - FLASH_LO])
         uc.mem_write(base, self.image)
         if runtime is not None:

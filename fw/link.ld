@@ -34,10 +34,12 @@ SECTIONS
         *(.bss.ram2 .bss.ram2.*)
     } > RAM2
 
+    /* RAM_BSS is RAM (above the stock stack) or, on a target with no room there, RAM2 behind .bss2: memory.ld names it
+     * (tools/build_patch.py BSS_REGION) */
     .bss (NOLOAD) : {
         *(.bss .bss.*)
         *(COMMON)
-    } > RAM
+    } > RAM_BSS
 
     /DISCARD/ : { *(.ARM.exidx*) *(.ARM.attributes) *(.comment) *(.note.GNU-stack) }
 }

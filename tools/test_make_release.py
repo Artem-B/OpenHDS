@@ -213,6 +213,7 @@ def models_table(files, **patches):
         for k, (model, version) in enumerate(files):
             os.makedirs(os.path.join(owon, f"f{k}"))
             open(os.path.join(owon, f"f{k}", "Scope.upp"), "wb").write(fake_upp(model, version))
+        stack.enter_context(mock.patch.object(mr, "built_on", lambda *a, **k: True))
         stack.enter_context(mock.patch.object(mr.model_package, "make", lambda *a, **k: b"package"))
         stack.enter_context(mock.patch.object(mr.model_package, "rename", lambda *a, **k: b"renamed"))
         stack.enter_context(mock.patch.object(mr.fwpatch, "make", lambda stock, package, name: name.encode()))
@@ -251,6 +252,142 @@ def t_status_column_of_models_md():
     rows = models_table(newer)
     assert all(s.startswith(mr.UNTRIED_TEXT) or s.startswith(mr.SAME_FILE_TEXT.format("HDS272")) for _, s in rows), rows
     return "tested and works on top; HDS272S names the HDS272 and inherits nothing; newer versions are untried"
+
+
+def real_upp(model, version, app, fpga=False):
+    """A whole update file (header, slot 4 = the program, checksums right) with a made-up program."""
+    import struct
+    import zlib
+    head = bytearray(0xC8)
+    head[4:4 + len(version)] = version.encode()
+    head[0x14:0x14 + 11] = b"UpgradePack"
+    head[0xA0:0xA0 + len(model)] = model.encode()
+    body = app + (b"F" * 64 if fpga else b"")
+    struct.pack_into("<IIII", head, 0x20 + 16 * 4, 1, 0xC8, len(app), zlib.crc32(app))
+    if fpga:
+        struct.pack_into("<IIII", head, 0x20, 1, 0xC8 + len(app), 64, zlib.crc32(b"F" * 64))
+    plain = bytes(head) + body
+    plain = struct.pack("<I", zlib.crc32(plain[4:])) + plain[4:]
+    return mp.encode(plain)
+
+
+def made_up(seed, n=6000):
+    return hashlib.shake_256(seed).digest(n)
+
+
+def patched_of(app, build):
+    """A made-up build of a made-up program: a tenth of it changed, our code and the build number behind it."""
+    return bytes(x ^ 0x55 if i % 10 == 0 else x for i, x in enumerate(app)) + b" build=%d " % build + b"\xFF" * 500
+
+
+def run_main(d, build, owon_files, *more):
+    """mr.main in folder d on these files (bytes) -> (exit code, what it printed, the out folder)."""
+    open(os.path.join(d, "build.upp"), "wb").write(build)
+    for k, f in enumerate(owon_files):
+        os.makedirs(os.path.join(d, "owon", f"f{k}"), exist_ok=True)
+        open(os.path.join(d, "owon", f"f{k}", "Scope.upp"), "wb").write(f)
+    os.makedirs(os.path.join(d, "owon"), exist_ok=True)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = mr.main([os.path.join(d, "build.upp"), os.path.join(d, "owon"), os.path.join(d, "out")] + list(more))
+    return code, out.getvalue(), os.path.join(d, "out")
+
+
+def t_build_only_goes_with_its_own_program():
+    """A build is paired only with an OWON file of the program it is built on. Same model name, another version and
+    another program (an HDS242S on V8 beside a build for V11): left out, no patch made from it (found 2026-12-14: the
+    V11 build was offered as a patch for the V8 file, because only the model name was compared)."""
+    v8, v11 = made_up(b"v8"), made_up(b"v11")
+    with tempfile.TemporaryDirectory() as d:
+        code, text, out = run_main(d, real_upp("HDS242S_1", "V11.0.0", patched_of(v11, 77)),
+                                   [real_upp("HDS242S_1", "V8.8.2", v8)])
+        assert code == 1 and "left out: HDS242S_1 V8.8.2" in text, text
+        assert not glob.glob(os.path.join(out, "patches", "*.hdspatch")), os.listdir(os.path.join(out, "patches"))
+    with tempfile.TemporaryDirectory() as d:                       # ... and with its own file beside it: that one only
+        stock11 = real_upp("HDS242S_1", "V11.0.0", v11)
+        code, text, out = run_main(d, real_upp("HDS242S_1", "V11.0.0", patched_of(v11, 77)),
+                                   [real_upp("HDS242S_1", "V8.8.2", v8), stock11])
+        assert code == 0 and "left out: HDS242S_1 V8.8.2" in text, text
+        made = glob.glob(os.path.join(out, "patches", "*.hdspatch"))
+        assert len(made) == 1, made
+        assert fp.read_patch(open(made[0], "rb").read())[0]["stock"]["sha256"] == hashlib.sha256(stock11).hexdigest()
+    return "a file of the same model name with another program is left out"
+
+
+def t_pair_adds_a_patch_for_another_program():
+    """--pair STOCK PATCHED STATUS: one more patch, for our build of exactly that stock file (another board's program);
+    its patch gives PATCHED back from STOCK, the page holds it, models.md has its row; the main build's patches as before."""
+    a05, v11 = made_up(b"a05"), made_up(b"v11")
+    main_build, main_stock = real_upp("HDS2202S_LS", "V2.5.1", patched_of(a05, 123)), real_upp("HDS2202S_LS", "V2.5.1", a05)
+    stock, patched = real_upp("HDS242S_1", "V11.0.0", v11), real_upp("HDS242S_1", "V11.0.0", patched_of(v11, 456))
+    with tempfile.TemporaryDirectory() as d:
+        open(os.path.join(d, "s.upp"), "wb").write(stock)
+        open(os.path.join(d, "p.upp"), "wb").write(patched)
+        pair = ["--pair", os.path.join(d, "s.upp"), os.path.join(d, "p.upp"), "untried on a real scope"]
+        code, text, out = run_main(d, main_build, [main_stock], *pair)
+        assert code == 0, text
+        name = "HDS242S_build456_needs-V11.0.0-stock-package.hdspatch"
+        assert sorted(os.listdir(os.path.join(out, "patches"))) == ["HDS2202S_build123_needs-OWON-HDS2202S_V2.hdspatch", name]
+        patch = open(os.path.join(out, "patches", name), "rb").read()
+        assert fp.apply(stock, patch) == patched
+        try:
+            fp.apply(main_stock, patch)
+            raise AssertionError("the V11 patch took the other model's file")
+        except fp.PatchError:
+            pass
+        table = open(os.path.join(out, "models.md"), encoding="utf-8").read()
+        row = [l for l in table.splitlines() if name in l]
+        assert len(row) == 1 and "untried on a real scope" in row[0] and "not an OWON download" in row[0], table
+        assert "2 patches" in text, text
+        if NODE:                                                    # the page says what kind of file the pair's is
+            page = os.path.join(out, "OpenHDS_patcher_build123.html")
+            r = subprocess.run([NODE, "-e", LIST_JS, page], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            lines = r.stdout.strip().splitlines()
+            assert lines[0].startswith("This page holds patches for 1 OWON files and 1 stock package made from a backup"), lines[0]
+            own = [l for l in lines[1:] if "V11.0.0" in l]
+            assert len(own) == 1 and own[0].split()[0] == "HDS242S" and "the HDS242S V11.0.0 stock package" in own[0] \
+                and "not an OWON download" in own[0] and "OWON's file" not in own[0] and "HDS242S_1" not in own[0], own
+        # refused: another version on the patched file, an FPGA part in it, a program that is not the stock one's
+        for bad, why in ((real_upp("HDS242S_1", "V11.0.1", patched_of(v11, 456)), "V11.0.1"),
+                         (real_upp("HDS242S_1", "V11.0.0", patched_of(v11, 456), fpga=True), "FPGA"),
+                         (real_upp("HDS242S_1", "V11.0.0", patched_of(a05, 456)), "not built on")):
+            open(os.path.join(d, "p.upp"), "wb").write(bad)
+            code, text, _ = run_main(d, main_build, [main_stock], *pair)
+            assert code == 1 and why in text, (why, text)
+    return "the pair's patch is made, checked and listed; a wrong pair is refused"
+
+
+def t_pair_owon_is_named_like_an_owon_file():
+    """--pair-owon: the pair's stock file is OWON's own package (the 1 MB board's V6.1.0). Its patch, its models.md row
+    and its line on the page are an OWON file's, under the name the model is sold by (HDS320S, inside HDS2202SE_LSc);
+    nothing says "not an OWON download" (found 2026-12-14: --pair said that of OWON's real package)."""
+    a05, v6 = made_up(b"a05"), made_up(b"v6")
+    main_build, main_stock = real_upp("HDS2202S_LS", "V2.5.1", patched_of(a05, 123)), real_upp("HDS2202S_LS", "V2.5.1", a05)
+    stock, patched = real_upp("HDS2202SE_LSc", "V6.1.0", v6), real_upp("HDS2202SE_LSc", "V6.1.0", patched_of(v6, 456))
+    with tempfile.TemporaryDirectory() as d:
+        open(os.path.join(d, "s.upp"), "wb").write(stock)
+        open(os.path.join(d, "p.upp"), "wb").write(patched)
+        code, text, out = run_main(d, main_build, [main_stock], "--pair-owon", os.path.join(d, "s.upp"),
+                                   os.path.join(d, "p.upp"), "untried on a real scope")
+        assert code == 0, text
+        name = "HDS320S_build456_needs-OWON-HDS320S_V6.hdspatch"
+        assert name in os.listdir(os.path.join(out, "patches")), os.listdir(os.path.join(out, "patches"))
+        assert fp.apply(stock, open(os.path.join(out, "patches", name), "rb").read()) == patched
+        table = open(os.path.join(out, "models.md"), encoding="utf-8").read()
+        row = [l for l in table.splitlines() if name in l]
+        assert len(row) == 1 and row[0].startswith("| HDS320S (V6.1.0) | OWON's V6.1.0 package |") \
+            and "untried on a real scope" in row[0] and "not an OWON download" not in row[0], table
+        if NODE:
+            page = os.path.join(out, "OpenHDS_patcher_build123.html")
+            r = subprocess.run([NODE, "-e", LIST_JS, page], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            lines = r.stdout.strip().splitlines()
+            assert lines[0].startswith("This page holds patches for 2 OWON files."), lines[0]
+            v = [l for l in lines[1:] if "V6.1.0" in l]
+            assert len(v) == 1 and v[0].split()[0] == "HDS320S" and "OWON's file HDS320S_V6" in v[0] \
+                and "backup" not in v[0] and "HDS2202SE_LSc" not in v[0], v
+    return "a pair on OWON's own package reads as an OWON file, under the sold name"
 
 
 LIST_JS = r"""

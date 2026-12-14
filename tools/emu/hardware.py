@@ -11,7 +11,8 @@ scope. One line per stub (the README has the same list):
                PB0 charger.
   Dmm          the multimeter chip on USART1: answers 0xEE with 0xBB and then streams one fixed reading.
   Peripherals  RCU / PMU status bits that follow their enable bits, SPI and USART "ready" flags, ADC0
-               (battery, drift sensor) with fixed values, FMC page erase, the watchdog's reload time.
+               (battery, drift sensor) with fixed values, FMC page erase (both banks of a 1 MB part), the
+               watchdog's reload time.
   Disk         the 8 MB SPI flash behind drive "1:" (served at the driver's entry points by Machine);
                starts erased, so the firmware formats it and takes its factory defaults.
   Usb          EP1 OUT packets handed to the class driver, EP1 IN packets recorded and acknowledged
@@ -418,7 +419,7 @@ class Peripherals:
             return self.adc_battery
         if off == ADC0 + 0x40:
             return self.adc_drift
-        if off == FMC + 0x0C:                       # FMC_STAT: never busy, no error
+        if off in (FMC + 0x0C, FMC + 0x4C):         # FMC_STAT0, FMC_STAT1 (bank 1 of a 1 MB part): never busy, no error
             return 0
         if off == USBD + 0x44:                      # USBD_INTF
             return 0x0200 if self.usb_sof else 0
@@ -438,9 +439,9 @@ class Peripherals:
             if off == USART1 + 4:
                 self.rx[USART1] += self.dmm.command(value & 0xFF, self.m.ms)
             return
-        if off == FMC + 0x10:                       # FMC_CTL: page erase = PER (bit 1) + START (bit 6)
-            if value & 0x42 == 0x42:
-                self.m.erase_flash_page(self.reg.get(FMC + 0x14, 0))
+        if off in (FMC + 0x10, FMC + 0x50):         # FMC_CTL0 / CTL1 (bank 1): page erase = PER (bit 1) + START (bit 6)
+            if value & 0x42 == 0x42:                # ... of the page in FMC_ADDR0 / ADDR1
+                self.m.erase_flash_page(self.reg.get(off + 4, 0))
             value &= ~0x40
         if off == USBD + 0x44:                      # USBD_INTF: flags are cleared by writing 0
             self.usb_sof = self.usb_sof and bool(value & 0x0200)

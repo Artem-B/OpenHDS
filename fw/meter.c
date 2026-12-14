@@ -91,6 +91,7 @@
 #include "strip.h"
 #include "strips.h"
 
+#ifndef FW_TARGET_C06                             /* (c06, OWON's V6.1.0: none of this file; the end of the file says why) */
 void *memset(void *d, int c, unsigned n);         /* decode_ui.c */
 
 #define MM_MAGIC       0x4D455437u                /* bump when the block changes layout */
@@ -2812,3 +2813,153 @@ int meter_draw(uint8_t *fb)
     meter_keys_poll();
     return 1;
 }
+
+#else  /* FW_TARGET_C06 */
+/* ---- c06: OWON's V6.1.0 of the HDS2202SE_LSc (the 1 MB board, sold as HDS320S) --------------------------------------
+ * V6 drives another multimeter chip, with framed commands and its own function numbers and ranges: the routines and the
+ * RAM everything above works through have no counterpart there (fw_dmm_cmd, fw_dmm_click, FW_DMM_FRAME: None in
+ * tools/targets/c06.py) or are not established (the reading's state and fw_dmm_step: UNSURE). So none of it is built
+ * for this target: no meter screen, no reading on the scope screen, no MULTIMETER / METER list, no session log, no
+ * sensors (sensor.c and keypad.c are left out the same way). Multimeter mode is OWON's own screen and keys: the display
+ * task's call of the stock renderer and the key task's call of the stock key handler pass through (meter_render returns
+ * the framebuffer, meter_key_ours takes no key). Every routine of meter.h below does nothing, or says so; none of them
+ * reads or writes anything of the stock meter. analysis/firmware_compare/c06_port.md says what a user sees. */
+int meter_on(void)
+{
+    return 0;
+}
+
+void meter_tick(void)
+{
+}
+
+int meter_draw(uint8_t *fb)
+{
+    (void)fb;
+    return 0;
+}
+
+uint8_t *meter_render(uint8_t *fb)                /* (strip_pixel.S dmm_hook: the stock renderer draws every frame) */
+{
+    return fb;
+}
+
+int meter_quiet(void)
+{
+    return 0;
+}
+
+void meter_away(void)
+{
+}
+
+void meter_key(int key)
+{
+    (void)key;
+}
+
+int meter_key_ours(int key)
+{
+    (void)key;
+    return 0;
+}
+
+void meter_keys_poll(void)
+{
+}
+
+int meter_scope_on(void)
+{
+    return 0;
+}
+
+void meter_scope_tick(void)                       /* (nothing: the stock meter's link and its USART are OWON's alone here) */
+{
+}
+
+int meter_scope_show(void)
+{
+    return 0;
+}
+
+int meter_scope_draw(uint8_t *fb, int y, int narrow)
+{
+    (void)fb;
+    (void)y;
+    (void)narrow;
+    return 0;
+}
+
+int meter_scope_edit(unsigned row)
+{
+    (void)row;
+    return 0;
+}
+
+const char *meter_scope_note(unsigned note)
+{
+    (void)note;
+    return "";
+}
+
+void meter_count(void)
+{
+}
+
+/* `:DECode? M` (decode_ui.c meter_report): "off mode=<n> meter=stock" in every mode - the patch reads nothing of this
+ * meter; "meter=stock" says why (the desktop app reads the mode from the line, as on the other targets). */
+int meter_reply(unsigned k, char *out)
+{
+    static const char *const w[3] = {"off", "mode=", "meter=stock"};
+    char *p = out;
+    unsigned v = FW_MODE, d = 100;
+    if (k > 2)
+        return 0;
+    for (const char *s = w[k]; *s; s++)
+        *p++ = *s;
+    if (k == 1) {
+        for (; d > 1 && v < d; d /= 10)
+            ;
+        for (; d; d /= 10)
+            *p++ = (char)('0' + v / d % 10u);
+    }
+    *p = 0;
+    return 1;
+}
+
+/* What `:DECode? R METER` / `R MULTIMETER` read (decode_ui.c rows_report, scope_lists.c sm_def): one greyed row. The
+ * Measure list's Multimeter row does not open it here (scope_lists.c). */
+static const char *mc_label(unsigned row)
+{
+    (void)row;
+    return "Multimeter";
+}
+
+static int mc_value(unsigned row, char *out)
+{
+    (void)row;
+    out[0] = 'n';
+    out[1] = '/';
+    out[2] = 'a';
+    out[3] = 0;
+    return MV_TEXT | MV_GREY;
+}
+
+static void mc_change(unsigned row, int dir)
+{
+    (void)row;
+    (void)dir;
+}
+
+static const menu_def_t MC_DEF = {"MULTIMETER", 1, mc_label, mc_value, mc_change};
+
+const menu_def_t *meter_scope_menu(void)
+{
+    return &MC_DEF;
+}
+
+const menu_def_t *meter_menu(void)
+{
+    return &MC_DEF;
+}
+#endif /* FW_TARGET_C06 */

@@ -1206,6 +1206,7 @@ static void log_packet(unsigned k)
     log_done(1);
 }
 
+#ifndef FW_TARGET_C06                             /* (c06: the multimeter's log is not there: log_dmm) */
 static void log_bounded(const char *s, unsigned max)    /* a firmware string; Omega -> "Ohm" */
 {
     for (unsigned i = 0; i < max && s[i]; i++) {
@@ -1220,7 +1221,9 @@ static void log_bounded(const char *s, unsigned max)    /* a firmware string; Om
 
 /* DMM mode with Log On and the stock multimeter screen (Meter screen = Stock): "t=12.345 DCV 1.2345 V"
  * once per second to 1:/DMM.TXT. With the meter screen of meter.c the file gets one row per interval
- * instead, through the six routines further down. */
+ * instead, through the six routines further down. Not on c06 (OWON's V6.1.0): the reading's bytes it reads are not
+ * established for that program's meter (tools/targets/c06.py UNSURE; the end of meter.c), so nothing is logged in
+ * multimeter mode there. */
 static void log_dmm(void)
 {
     static const char *const fn[] = {"?", "ACV", "DCV", "Diode", "C", "R", "ACA", "DCA", "Cont"};
@@ -1237,6 +1240,7 @@ static void log_dmm(void)
     log_str("\r\n");
     log_done(1);
 }
+#endif
 
 /* Analysis with Log On (Meas): one line per capture, its overlay lines joined with " | " */
 static void log_analysis(void)
@@ -1362,9 +1366,28 @@ static int bode_ending(void)
  * whole screen under the stock header (plot_draw: black over the FPGA's grid and traces, the plot by analyze.c, four
  * soft keys of ours), the soft keys and arrows are ours (plot_key), and the Decode list and the result list open over
  * it as they do over the scope screen with the Decode bar (bar_shown counts the plot as that bar). Back leaves it. */
+#if defined(FW_TARGET_C11) || defined(FW_TARGET_C06)
+/* OWON's own FFT and Wave Calc (V11.0.0 and V6.1.0 only, the c11 and c06 targets: settings +0x1E8 / +0x15A, which
+ * fw_target.h names FW_STOCK_FFT_ON / FW_STOCK_WCALC_ON from tools/targets/c11.py / c06.py; analysis/firmware_compare/
+ * c11_fft.md 6, c11_port.md 6; V6 has V11's FFT and Wave Calc: c06_port.md).
+ * While either is on, the stock program reads the sample FIFOs on every pass of a running scope and draws its trace as
+ * reference R1 (register 0x75 := 1). The patch keeps out of its way: the plot screen stands down as in XY mode
+ * (plot_on), the Horizontal list's row says so and refuses (scope_lists.c), and no hunt starts or goes on (hunt_start,
+ * hunt_tick: a hunt arms single shots and reads the FIFOs). A decode of a stopped capture and the one-shot reads of
+ * commands stay: the stock FFT reads nothing while stopped, and everything runs in the one main loop, one after the
+ * other. 1 = the FFT, 2 = Wave Calc, 0 = neither. */
+int decode_stock_plot(void)
+{
+    return FW_STOCK_FFT_ON ? 1 : FW_STOCK_WCALC_ON ? 2 : 0;
+}
+#define STOCK_PLOT() decode_stock_plot()
+#else
+#define STOCK_PLOT() 0
+#endif
+
 static int plot_on(void)
 {
-    return S.magic == MAGIC && FW_MODE == 0 && plot_mode() != PLOT_OFF && !FW_XY;
+    return S.magic == MAGIC && FW_MODE == 0 && plot_mode() != PLOT_OFF && !FW_XY && !STOCK_PLOT();
 }
 
 /* (Bode) The sweep sets the time base, and a stopped scope takes only the time bases of its record (it zooms): so the
@@ -1385,6 +1408,10 @@ static void hunt_start(void)
 {
     if (S.hunt >= HUNT_UPDATE)                    /* an update or restart is on its way */
         return;
+#if defined(FW_TARGET_C11) || defined(FW_TARGET_C06)
+    if (STOCK_PLOT())                             /* OWON's FFT or Wave Calc reads the FIFOs: no hunt of ours (above) */
+        return;
+#endif
     hunt_sweep = (uint8_t)(1u + (FW_TRIG_SWEEP < 3 ? FW_TRIG_SWEEP : 0u));
     if (S.proto == M_BODE) {
         fw_set_sweep("AUT");
@@ -1448,10 +1475,12 @@ static int theme_tick(void);
 static void sen_file_tick(void);
 static void sen_file_now(void)                    /* METER.TXT now if a change waits for it (before an update or a restart) */
 {
+#ifndef FW_TARGET_C06                             /* (c06: no sensors, no METER.TXT: meter.c, sen_file_tick) */
     if (sen_dirty) {
         sen_dirty = 2;
         sen_file_tick();
     }
+#endif
 }
 void decode_task(int arg)
 {
@@ -1645,14 +1674,19 @@ static __attribute__((noinline)) void hunt_tick(void)
 {
     log_tick();
     if (!meter_on()) {                            /* (the meter screen writes the rows of the log itself: meter_tick) */
+#ifdef FW_TARGET_C06                              /* (c06: no log in multimeter mode, log_dmm) */
+        if (S.log_open == LOG_DMM)
+            log_close();
+#else
         if (FW_MODE == MODE_DMM && S.logging)     /* the stock screen: a line per second, as before */
             log_dmm();
         else if (S.log_open == LOG_DMM)           /* left DMM mode or Log Off */
             log_close();
+#endif
     }
     if (S.hunt == HUNT_OFF)
         return;
-    if (FW_MODE != 0) {                           /* left scope mode: give up */
+    if (FW_MODE != 0 || STOCK_PLOT()) {           /* left scope mode (c11: or OWON's FFT / Wave Calc came on): give up */
         hunt_stop();
         S.status = ST_NONE;
         return;
@@ -2096,6 +2130,7 @@ static __attribute__((noinline)) int draw_lane(void *fb)
     return over_y(y0);
 }
 
+#ifndef FW_TARGET_C06                             /* (c06: nothing is logged in multimeter mode: log_dmm) */
 static __attribute__((noinline)) void draw_dmm_log(void *fb)      /* below the DMM header */
 {
     char t[48], *p = put_str(t, "Log ");
@@ -2106,6 +2141,7 @@ static __attribute__((noinline)) void draw_dmm_log(void *fb)      /* below the D
     panel(fb, 44, 1);
     fw_draw_text(X0, 44, t, FONT, COLOUR0, 0, fb);
 }
+#endif
 
 /* ---- Details: the result as a list (step 22) -------------------------------------------------
  * The plot keeps one line of a result (draw_overlay). What else the result has is this list, opened
@@ -2532,8 +2568,10 @@ FAR static int draw_ours(void *fb)
      * also that nothing of ours might touch RAM2 while the scope idles; that rule is gone, tools/targets/a05.py RAM2.) */
     /* S survives warm resets; never trust it further than the bounds draw_overlay relies on */
     if (FW_MODE == MODE_DMM) {                    /* the meter screen over the stock one, else the logger's line on the stock screen; */
+#ifndef FW_TARGET_C06                             /* (c06: OWON's screen alone: no meter screen, no log; meter.c) */
         if (!meter_draw(fb) && S.logging)         /* over it a System list of ours (scope_lists.c sm_dmm_key) */
             draw_dmm_log(fb);
+#endif
         if (sm_shown(&S.menu))
             sm_draw(&S.menu, fb);
     } else if (sm_shown(&S.menu)) {               /* the list of a stock menu (its rows read the firmware's own settings) */
@@ -3418,11 +3456,13 @@ static __attribute__((noinline)) void meter_report(void)
         reply_putc(' ');
         reply_str(t);
     }
+#ifndef FW_TARGET_C06                             /* (c06: no log in multimeter mode: log_dmm) */
     if (FW_MODE == MODE_DMM) {
         reply_str(!S.logging ? " log=off rows=" : S.log_err ? " log=err rows=" : " log=on rows=");
         *put_uint(t, S.logged) = 0;
         reply_str(t);
     }
+#endif
     reply_str("\n# end\n");
     reply_flush();
 }
@@ -3676,6 +3716,11 @@ static int theme_tick(void)                       /* 1 if it read or wrote a fil
  * written (sen_dirty: on the scope SEN_WRITE_MS after its last change, by a command on the next pass) goes first;
  * then, once after the start and after each time the scope was a USB drive, the file is read. No file: the
  * defaults (and the old Thermocouple K switch becomes the sensor, meter.c). */
+#ifdef FW_TARGET_C06
+static void sen_file_tick(void)                   /* c06: no sensors (sensor.c, the end of meter.c): the file is not read or written */
+{
+}
+#else
 static __attribute__((noinline)) void sen_file_tick(void)
 {
     static const char path[] = "1:/METER.TXT";
@@ -3716,6 +3761,7 @@ static __attribute__((noinline)) void sen_file_tick(void)
     if (!n)
         meter_sensor_migrate();
 }
+#endif
 
 static int hex_digit(int c)                       /* 0..15, or -1 */
 {
@@ -3838,6 +3884,7 @@ static __attribute__((noinline)) void theme_report(void)
 /* `:DECode? S`: "# sensor kind=<off|tc|clamp> type=<K|J|T|E|N> cj=<0..50> tunit=<C|F|K> mva=<mV per A, 3 decimals>
  * fits=<1 if the multimeter is in the function the sensor needs> val=<the sensor's value as the screen shows it,
  * OL, or - > vunit=<C F K A mA, or - > file=<none|ok|bad|pending>", then "# end". */
+#ifndef FW_TARGET_C06                             /* (c06: no sensors; `:DECode? S` is the report there: the end of meter.c) */
 static __attribute__((noinline)) void sensor_report(void)
 {
     static const char *const file[3] = {"none", "ok", "bad"};
@@ -3854,6 +3901,7 @@ static __attribute__((noinline)) void sensor_report(void)
     reply_str("\n# end\n");
     reply_flush();
 }
+#endif
 
 /* `:DECode? C` (step 47): what this build has, so that a client asks for a feature by name instead of comparing build
  * numbers. "# caps build=<N> model=<as in the report> modes=<the Mode row's choices> fft=<the FFT windows>
@@ -3866,7 +3914,13 @@ static __attribute__((noinline)) void sensor_report(void)
 /* (2026-12-13) "plot": the FFT and Bode screens; "bode": Mode = Bode (`:DECode PROTO BODE`), which is NOT in `modes=`:
  * a program that offers every mode of that list with a Run beside it would start a sweep, and the sweep switches the
  * generator's output on (over USB at once, without the screen's notice). */
+#ifdef FW_TARGET_C06                              /* (c06: no meter, sensors, alarm or pad of ours, and no S query: the end of meter.c) */
+#define CAPS_HAS "strips,lane,plog,themes,guard,glitch,dmxtimes,lowrate,rows,flash,plot,bode,files"
+#define CAPS_QUERIES "C,L,M,R,T"
+#else
 #define CAPS_HAS "strips,lane,plog,themes,sensors,scope,meter,hv,keypad,guard,glitch,dmxtimes,lowrate,rows,flash,plot,bode,files"
+#define CAPS_QUERIES "C,L,M,R,S,T"
+#endif
 static __attribute__((noinline)) void caps_report(void)
 {
     struct reply r;
@@ -3883,7 +3937,7 @@ static __attribute__((noinline)) void caps_report(void)
         reply_str(o ? "," : " fft=");
         reply_str(ana_opt(M_FFT, o));
     }
-    reply_str(" queries=C,L,M,R,S,T has=" CAPS_HAS "\n# end\n");
+    reply_str(" queries=" CAPS_QUERIES " has=" CAPS_HAS "\n# end\n");
     reply_flush();
 }
 
@@ -3984,8 +4038,10 @@ int scpi_decode(const char *arg)
             plog_report();
         else if ((FW_SCPI_ARG[0] | 0x20) == 't')
             theme_report();
+#ifndef FW_TARGET_C06
         else if ((FW_SCPI_ARG[0] | 0x20) == 's')
             sensor_report();
+#endif
         else if ((FW_SCPI_ARG[0] | 0x20) == 'c')
             caps_report();
         else if ((FW_SCPI_ARG[0] | 0x20) == 'r')
@@ -4074,7 +4130,9 @@ int scpi_decode(const char *arg)
     }
     case 's':                                     /* SENsor ... (fw/sensor.c sen_command), else STOP */
         if (word3(arg, "sen")) {
+#ifndef FW_TARGET_C06                             /* (c06: no sensors: taken, and nothing done) */
             sen_command(word2(arg));
+#endif
             break;
         }
         stop_or_clear();

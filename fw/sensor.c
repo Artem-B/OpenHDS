@@ -10,6 +10,9 @@
 #include "fw_api.h"
 #include "ram2.h"
 #include "sensor.h"
+/* c06 (OWON's V6.1.0): the sensors are the multimeter's, and meter.c has no meter for that program (the end of meter.c
+ * says why): nothing of this file is built for it, and decode_ui.c neither reads nor writes 1:/METER.TXT there. */
+#ifndef FW_TARGET_C06
 #include "tc_tables.h"
 
 const uint16_t SEN_TC_TOP[TC_TYPES] = {1200, 1200, 400, 1000, 1200};
@@ -689,3 +692,4 @@ int sen_set_limit(int hi, const char *text)
     sen_set(&s, 1);
     return 1;
 }
+#endif /* FW_TARGET_C06 */

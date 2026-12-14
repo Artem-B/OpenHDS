@@ -555,6 +555,10 @@ static int hori_value(unsigned row, char *out)
     case H_DEPTH:                                 /* stock refuses a change while stopped */
         return sm_text(out, FW_DEPTH_IDX ? "8K" : "4K") | (fw_is_stopped() == 1 ? WHY(N_STOPPED) : 0);
     case H_XY:
+#if defined(FW_TARGET_C11) || defined(FW_TARGET_C06)
+        if (decode_stock_plot())                  /* OWON's FFT or Wave Calc is on (V11, V6): its screen; the row is refused */
+            return sm_text(out, decode_stock_plot() == 1 ? "Stock FFT" : "Wave Calc") | MV_GREY;
+#endif
         return sm_text(out, FW_XY ? "XY" : decode_plot() == 2 ? "Bode" : decode_plot() == 1 ? "FFT" : "Off");
     case H_REFRESH:
         return sm_text(out, FW_REFRESH ? "Low" : "High");
@@ -586,6 +590,10 @@ static void hori_change(unsigned row, int dir)
             fw_acq_depth(!FW_DEPTH_IDX);
         break;
     case H_XY: {                                  /* the menu routine, not the SCPI setter (which stores the byte too early) */
+#if defined(FW_TARGET_C11) || defined(FW_TARGET_C06)
+        if (decode_stock_plot())                  /* (V11, V6: not while OWON's FFT or Wave Calc is on, see its value above) */
+            break;
+#endif
         unsigned v = FW_XY ? 1u : decode_plot() ? 1u + (unsigned)decode_plot() : 0u, n = fw_has_generator() ? 4u : 3u;
         v = (v + (dir > 0 ? 1u : n - 1u)) % n;    /* Off, XY, FFT, Bode (the last two: screens of ours, decode_ui.c) */
         if (FW_XY && v != 1u)
@@ -642,7 +650,11 @@ static int meas_value(unsigned row, char *out)
     char *p = out;
     switch (row) {
     case M_METER:                                 /* the multimeter's reading on the scope screen, and its list (meter.c) */
+#ifdef FW_TARGET_C06
+        return sm_text(out, "n/a") | MV_GREY;     /* (c06: no meter of ours, the end of meter.c; the row opens nothing: sm_enter) */
+#else
         return sm_text(out, meter_scope_show() ? "On >" : "Off >");
+#endif
     case M_PANEL:                                 /* as the stock label: on is 1, and never in XY mode */
         return (FW_MEAS_PANEL == 1 && !xy ? MV_ON : MV_OFF) | xy;
     case M_ITEMS1:
@@ -673,8 +685,23 @@ static int meas_value(unsigned row, char *out)
 
 /* The arrows go to the cursors when the list is closed, as after the stock Cursor key (FUN_080412E8(2),
  * FUN_08039350): with the list over the right half of the plot, that is how a cursor is placed by eye. */
+#if defined(FW_TARGET_C11) || defined(FW_TARGET_C06)
+/* V11 (and V6, the same code): with the focus on the cursors, the stock arrow handler steps OWON's FFT when the last key
+ * of the Measure menu's first page was its FFT key (2), Wave Calc when it was Wave Calc (3); the stock Cursor key leaves
+ * 1 there. So does the patch wherever it gives the arrows to the cursors (tools/targets/c11.py / c06.py
+ * STOCK_MEASURE_KEY0; c11_port.md 6). */
+static void cursor_key0(void)
+{
+    if (FW_STOCK_MEASURE_KEY0 == 2 || FW_STOCK_MEASURE_KEY0 == 3)
+        FW_STOCK_MEASURE_KEY0 = 1;
+}
+#else
+#define cursor_key0() ((void)0)
+#endif
+
 static void cursor_focus(void)
 {
+    cursor_key0();
     FW_FOCUS = 2;
     fw_redraw_focus();
 }
@@ -967,7 +994,11 @@ static int sys_value(unsigned row, char *out)
     case SY_SERVICE:
         return sm_text(out, ">");
     case SY_METER:                                 /* the multimeter: the screen of meter.c, or the stock one */
+#ifdef FW_TARGET_C06
+        return sm_text(out, "Stock") | MV_GREY;    /* (c06: the stock one only, the end of meter.c; the row changes nothing) */
+#else
         return sm_text(out, FW_SET_METER == 1 ? "Stock" : "New");
+#endif
     case SY_STRIPS:                                /* the scope screen drawn in strips (strips.c): value 2 of the Menus byte */
         return sm_text(out, FW_SET_MENUS == 2 ? "Strips" : "Full") | (FW_SET_MENUS == 1 ? WHY(N_NEEDLIST) : 0);
     }
@@ -1028,7 +1059,9 @@ static void sys_change(unsigned row, int dir)
         FW_SET_MENUS = FW_SET_MENUS != 1;
         break;
     case SY_METER:                                 /* kept in the stock settings: 1 = Stock, anything else = New (0: its options at their defaults) */
+#ifndef FW_TARGET_C06                              /* (c06: no meter screen of ours: the byte is left as it is) */
         FW_SET_METER = FW_SET_METER != 1;
+#endif
         break;
     case SY_STRIPS:                                /* Full <-> Strips; with Menus = Stock (1) the row is greyed and the byte stays */
         if (FW_SET_MENUS != 1)
@@ -1259,6 +1292,7 @@ static void quick_key(int key, int showing)       /* showing: the four names wer
         sel = FW_CUR_SEL;
         if (FW_FOCUS == 2 && showing)
             FW_CUR_SEL = (uint8_t)(((sel < 3 ? sel : 0u) + 1u) % 3u);
+        cursor_key0();                            /* (V11 and V6 only: see cursor_key0) */
         FW_FOCUS = 2;
         break;
     default:
@@ -1667,7 +1701,9 @@ static int sm_enter(menu_state_t *st, unsigned id)
 {
     unsigned row = st->sel, act = 0;
     if (id == SM_MEASURE && row == M_METER) {
+#ifndef FW_TARGET_C06                             /* (c06: refused, the row is greyed: meas_value) */
         sm_goto(st, SM_METER, 0);
+#endif
         return 1;
     }
     if (id == SM_MEASURE && (row == M_ITEMS1 || row == M_ITEMS2)) {

@@ -6,6 +6,9 @@ by hand: the callback of each fifo_read / fifo_read2 / pkt_emit call is read fro
 the slicer's inner feeds from the `sc.inner = ...` lines, the list menu's callbacks from
 DECODE_MENU, from the LISTS of fw/scope_lists.c and from MM_MENU of fw/meter.c. Firmware routines called by address are not in the graph. The stock stack is 1024
 bytes for everything (analysis/NOTES.md), so the patch keeps every chain at or below the limit.
+The stock stack of each target (STOCK_STACK): 1024 bytes on a05 (read), a08 (taken as a05's) and c06 (read from its
+start-up, analysis/firmware_compare/c06_tools_port.md: OWON's V6.1.0 on the 1 MB / 96 KB board). The limit is the
+patch's share of it and stays 520 while the stack is 1024; for another stack the default limit is scaled and said.
 """
 import glob
 import os
@@ -17,11 +20,27 @@ import build_patch as bp
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARGS = [a for a in sys.argv[1:] if a != "--target" and (sys.argv.index(a) == 0 or sys.argv[sys.argv.index(a) - 1] != "--target")]
-LIMIT = int(ARGS[0]) if ARGS else 520
+# the stock stack of each target: (bytes, how it is known). The stack is the last thing of the zero-initialised RAM, below
+# the initial stack pointer (vector 0); Keil's microlib start-up names no stack size, so it is the distance from the
+# highest object the stock code names to the SP.
+STOCK_STACK = {
+    "a05": (0x400, "read: the highest .bss object ends at 0x2000F9E8, 0x400 below the SP 0x2000FDE8 (analysis/memory_reclaim.md 2)"),
+    "a08": (0x400, "taken as a05's (SP 0x2000FED0; not derived: analysis/emu_a08/README.md STACK_LO)"),
+    "c06": (0x400, "read: microlib start-up, no heap; the highest object the code names, a 16-byte sprintf buffer at "
+                   "0x20017BB8 (V6 0x08049D5A), ends 0x400 below the SP 0x20017FC8; the Auto key reaches 972 bytes of it "
+                   "in the emulator, as on a05 (analysis/firmware_compare/c06_tools_port.md)"),
+    "c11": (0x400, "INFERRED as c06: microlib start-up, no heap; the highest object the code names, the Wave Calc text "
+                   "0x20017BE8 (sprintf at 0x08049C90), ends 0x400 below the SP 0x20017FF8 if it has 16 bytes; in the emulator "
+                   "the stock program reached 776 bytes, the patched one 832 (analysis/firmware_compare/c11_port.md)"),
+}
+TARGET_NAME = sys.argv[sys.argv.index("--target") + 1] if "--target" in sys.argv else bp.targets.DEFAULT
+STACK, STACK_HOW = STOCK_STACK.get(TARGET_NAME, (None, "not known: add the target to STOCK_STACK"))
+LIMIT = int(ARGS[0]) if ARGS else (520 if STACK in (None, 0x400) else 520 * STACK // 0x400)
 SU = tempfile.mkdtemp(prefix="stack_check_")
 os.chdir(ROOT)                                    # the .ci files then name sources as fw/x.c
 if "--target" in sys.argv:                        # the stock image the sources are compiled for (tools/targets; default a05)
-    bp.select(sys.argv[sys.argv.index("--target") + 1])
+    bp.select(TARGET_NAME)
+    print(f"target {TARGET_NAME}: stock stack {STACK} bytes ({STACK_HOW}); limit {LIMIT}")
 bp.write_target_header(SU)                        # fw_target.h, which fw/fw_port.h includes
 for name in ("decode_ui", "decoder", "packets", "proto", "menu", "reboot", "analyze", "theme", "scope_lists", "strips", "wave_csv", "meter", "sensor"):
     flags = bp.CFLAGS + bp.FPU_FLAGS if name in ("analyze", "wave_csv", "sensor") else bp.CFLAGS
@@ -70,6 +89,11 @@ CALLBACKS = {
     'feed_slice': SLICE_INNER,                      # `sc.inner = ...` in decode_ui.c
     'rows_report': ['row_label', 'row_text', 'mm_row_label', 'mm_row_value'] + SM_LABEL_VALUE,   # `:DECode? R`: every list but Service
 }
+# c06 (OWON's V6.1.0): fw/meter.c's lists are not built for it (the end of meter.c): its METER list's callbacks are not
+# there, and its one-row stand-in list (mc_label / mc_value) is what `:DECode? R` and the list engine may call instead
+if TARGET_NAME == "c06":
+    for a in ('menu_draw', 'rows_report'):
+        CALLBACKS[a] = [b for b in CALLBACKS[a] if b not in ('mm_row_label', 'mm_row_value')] + ['mc_label', 'mc_value']
 def subtree(name, seen=()):
     """A function's own frame plus the deepest chain of direct calls below it."""
     if name in seen:

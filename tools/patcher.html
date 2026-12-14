@@ -323,12 +323,20 @@ async function pickPatch(stockFile, patches, choice) {
 // packages for, by the names they are sold under ("OpenHDS build N for the HDS3202S (HDS2202SE_LS, OWON V2.5.1)" says
 // HDS3202S; inside, OWON calls it HDS2202SE_LS), `entry` the file as OWON's download page shows it (HDS3202S_V2). A
 // patch whose name says neither (an older patch, OWON's own firmware renamed) adds nothing; a file with none keeps
-// OWON's internal name and version.
+// OWON's internal name and version. A patch named "... for the HDS242S (HDS242S_1, V11.0.0 stock package)" is for a
+// file that is not an OWON download (the scope's own program packed from a backup): `own` is set, the entry says so.
 function owonFiles(metas) {
   const files = new Map();
   for (const m of metas) {
     if (!files.has(m.stock.sha256)) files.set(m.stock.sha256, { stock: m.stock, sold: [], entry: null });
     const f = files.get(m.stock.sha256);
+    const own = /^OpenHDS build \d+ for the (\S+) \((\S+), (V\S+) stock package\)/.exec(patchName(m));
+    if (own) {
+      f.own = true;
+      if (!f.sold.includes(`${own[1]} (${own[3]})`)) f.sold.push(`${own[1]} (${own[3]})`);
+      f.entry = `the ${own[1]} ${own[3]} stock package`;
+      continue;
+    }
     const hit = /^OpenHDS build \d+ for the (\S+) \((\S+), OWON /.exec(patchName(m));
     if (!hit) continue;
     if (!f.sold.includes(hit[1])) f.sold.push(hit[1]);
@@ -343,8 +351,12 @@ function owonFiles(metas) {
 
 function describePatches(metas) {
   const files = owonFiles(metas);
-  return [`This page holds patches for ${files.length} OWON files. Choose OWON's own Scope.upp for your scope:`]
-    .concat(files.map((f) => `  ${f.sold.join(", ").padEnd(17)} OWON's file ${f.entry} (${f.stock.version}, ${num(f.stock.size)} bytes)`))
+  const own = files.filter((f) => f.own).length;
+  const more = own ? ` and ${own} stock package${own > 1 ? "s" : ""} made from a backup` : "";
+  return [`This page holds patches for ${files.length - own} OWON files${more}. Choose OWON's own Scope.upp for your scope:`]
+    .concat(files.map((f) => f.own
+      ? `  ${f.sold.join(", ").padEnd(17)} ${f.entry}: made from a backup, not an OWON download (${num(f.stock.size)} bytes)`
+      : `  ${f.sold.join(", ").padEnd(17)} OWON's file ${f.entry} (${f.stock.version}, ${num(f.stock.size)} bytes)`))
     .join("\n");
 }
 

@@ -1,6 +1,15 @@
 """Check the built application image and the USB update package before they go near the scope.
 
     python tools/check_package.py [fw/build/usb/Scope.upp]
+    python tools/check_package.py --target NAME [--build DIR] [DIR/usb/Scope.upp]     (another stock image)
+
+--target (2026-12-14): the same checks for a build of another target (tools/targets/<NAME>.py; default a05, whose values
+are this file's own, below). use_target() takes every value from the target's table and its board (tools/targets
+board(): the slot, the RAM), the patch sites from the sites the build writes, the package's version and model from the
+stock header. Three things a table does not hold are hooks: the stock flash routines (STOCK_FLASH: the table's own if it
+names them, else only the flash controller, its keys and AIRCR are looked for), the exact SCPI node count (else at
+least 100), and the stock bytes kept around the code regions (STOCK_KEPT: the kept code-point lists, glyphs 0 and 1 of
+the 14-px table, the start-up tables and packed data found by keil_rwdata.region_table).
 
 Image (fw/build/mcu_app_patched.bin against extracted/mcu_app.bin): the whole application slot
 (0x70800 bytes; the stock image is its first 458,684), same vector table, a stack pointer word the
@@ -145,7 +154,79 @@ STOCK_FLASH = [(0x08038D5A, 0x08038FE2, DRIVER), (0x08039004, 0x08039108, DRIVER
 # KEEP_SITE; it is 0x70 bytes with its literals (build 29344263). A reference to the save farther from its entry, or
 # with that call not leading to it, is someone else's.
 KEEPSET_MAX = 0x80
+# ---- more of a05's values, which use_target() replaces for another target ----
+TARGET = None                                     # None: the values above are a05's, written by hand
+STR_LANGS = 8                                     # string tables at STR_TABLES
+RAM_END = 0x20010000                              # the end of the MCU's RAM (64 KB; 96 KB on the 1 MB board)
+SCPI_DEAD_LITERALS = (0x0801DBB0, 0x08028560, 0x0802856C)     # the builder's and add_node's literals naming the tree's RAM
+KEEP_CBNZ = bytes.fromhex("a0b9")                 # cbnz r0, reset: the start-up's test behind KEEP_SITE
+PKG_VERSION, PKG_MODEL = "V2.5.1", "HDS2202S_LS"  # the stock header's
+PATHS = {"stock": "extracted/mcu_app.bin", "data": "extracted/sram_init.bin", "build": "fw/build"}
+NOTES = []                                        # what use_target() could not take from the table (printed)
 ok = True
+
+
+def use_target(name, build=None):
+    """Take every value above from target `name`'s table (tools/targets/<name>.py) and its board (tools/targets
+    board()): the slot, the regions, the string tables and pool, the SCPI table and the code that reads it, the RAM2
+    conditions' sites, the start-up's keepset call, the stock header's version and model, and the patch sites (every
+    place the build writes, as tools/build_patch.py writes them). `--target a05` takes a05's own values this way (a
+    check of the derivation: the same build passes both ways). Hooks, for what a table does not hold: STOCK_FLASH (the
+    table's if it has that name, else only the parameter page save of KEEP_STOCK: the flash controller, its keys and
+    AIRCR are still looked for), SCPI_NODES (None: at least 100 named nodes)."""
+    import targets
+    import keil_rwdata
+    T = targets.load(name)
+    B = targets.board(T)
+    g = globals()
+    stock = open(os.path.join(ROOT, *T.STOCK_APP.split("/")), "rb").read()
+    header = open(os.path.join(ROOT, *T.STOCK_HEADER.split("/")), "rb").read()
+    code = [(lo, hi) for _, _, lo, hi in T.REGIONS]
+    sites = [(a, 4) for a, _ in T.BESSEL_LITERALS]
+    sites += [(a, 4) for a in (T.BL_SITE, T.MAIN_SITE, T.KEY_SITE, T.DMM_KEY_SITE, T.PIXEL_SITE, T.RENDER_SITE, T.DMM_SITE,
+                               T.CSV_SITE, T.KEEP_SITE, T.SCPI_NOP[0], *T.SCPI_LITERALS)]
+    for old, movs, mov, lit, _, _, name_at, _ in T.SCPI_PATCHES:
+        sites += [(movs, 2), (mov, 2), (lit, 4), (name_at, len(old) + 1)]
+    sites += [(a, 4) for a, _, _ in T.TABLE_PATCHES] + [(T.AUTO_OFF_SITE, len(T.AUTO_OFF_NEW))]
+    sites += [(a, 1) for a, _, _ in T.CRC_BYTES] + [(T.HASH_SITE + 3, 1)] + [(a, 4) for a, _, _ in T.CJK_LISTS]
+    g14 = T.GLYPH14
+    kept = [(a, a + n, "a code-point list that stays") for a, n, _ in T.KEPT_LISTS]
+    kept.append((g14[0], g14[0] + 2 * g14[2], "entries 0 and 1 of the 14-px table of 2-byte glyphs (Omega and its twin)"))
+    rt = keil_rwdata.region_table(stock)
+    if rt and rt[0] == T.BASE:
+        kept.append((rt[1], T.BASE + len(stock), "the start-up tables and the packed initialised data"))
+    else:
+        NOTES.append("the stock image's Keil region table was not found: its start-up tables are not checked")
+    save = [(lo, hi) for lo, hi, _, what in T.KEEP_STOCK if what.startswith("parameter page save")]
+    param_save = save[0] if save else (0, 0)
+    stock_flash = getattr(T, "STOCK_FLASH", None)
+    if stock_flash is None:                       # HOOK: tools/targets/<name>.py STOCK_FLASH = [(from, to, what), ...]
+        NOTES.append(f"tools/targets/{name}.py names no STOCK_FLASH: the stock routines that erase or program the flash "
+                     "are not looked for (only the parameter page save, the flash controller, its keys and AIRCR)")
+        stock_flash = [(param_save[0], param_save[1], "the parameter page save (only keepset may call it)")] if save else []
+    keep_cbnz = stock[T.KEEP_SITE + 4 - T.BASE:T.KEEP_SITE + 6 - T.BASE]
+    g.update(
+        TARGET=name, BASE=T.BASE, STOCK_LEN=T.STOCK_LEN, APP_LEN=B.SLOT_LEN, RAM_END=B.RAM_END,
+        STR_TABLES=T.STR_TABLES, LANG_WORDS=T.LANG_WORDS, ENGLISH=T.ENGLISH, STR_LANGS=T.STR_LANGS,
+        POOL=(T.POOL_LO, T.POOL_HI), CODE_REGIONS=code, STRING_AREAS=list(T.STRING_AREAS), SCPI_TABLE=T.SCPI_TABLE,
+        REGIONS=code + list(T.STRING_AREAS) + [T.SCPI_TABLE, (T.STR_TABLES, T.STR_TABLES + T.STR_LANGS * T.LANG_WORDS * 4)],
+        SITES=sorted(sites), CJK_LISTS=[(a, p) for a, _, p in T.CJK_LISTS], STOCK_KEPT=kept,
+        SCPI_WRAPPER=(T.SCPI_EMU.WRAPPER, bytes.fromhex("10b500bf00bf10bd")), SCPI_LITERALS=list(T.SCPI_LITERALS),
+        SCPI_RAM=(T.RAM2[2], T.SCPI_SPARE[1]), SCPI_NODES=None, SCPI_MAX=T.SCPI_MAX_NODES,
+        SCPI_STOCK=[(T.SCPI_EMU.MAIN, T.MAIN_SITE, "main up to the patched call")] +
+                   [(lo, hi, what) for what, (lo, hi, _) in T.SCPI_REWORK.FUNCTIONS.items()],
+        SCPI_DEAD_LITERALS=(T.SCPI_EMU.LIT_BUILDER, T.SCPI_EMU.LIT_ADD_NODES, T.SCPI_EMU.LIT_ADD_LINKS),
+        HASH_SITE=(T.HASH_SITE, T.HASH_OLD, T.HASH_NEW),
+        STOCK_SERIAL_SET=[p[4] for p in T.SCPI_PATCHES if p[7] == b"SERial"][0],
+        KEEP_SITE=T.KEEP_SITE, KEEP_ROUTINE=T.KEEP_STOCK[0][:2], KEEP_CBNZ=keep_cbnz,
+        KEEP_STOCK=[(lo, hi, what) for lo, hi, _, what in T.KEEP_STOCK[1:]],
+        STOCK_FLASH=stock_flash, PARAM_SAVE=param_save,
+        PKG_VERSION=upp_tool.cstr(header[0x04:0x14]), PKG_MODEL=upp_tool.cstr(header[0xA0:upp_tool.HEADER_SIZE]),
+        PATHS={"stock": T.STOCK_APP, "data": T.STOCK_DATA,
+               "build": build or ("fw/build" if name == targets.DEFAULT else f"fw/build_{name}")})
+    if (struct.unpack_from("<H", keep_cbnz)[0] & 0xFD07) != 0xB900:
+        NOTES.append(f"{T.KEEP_SITE + 4:#x}: not a `cbnz r0` in the stock image")
+    return T
 
 
 def check(name, cond, detail=""):
@@ -168,7 +249,7 @@ def strings(image, stock, data):
 
     lo, hi = POOL
     bad, moved = [], 0
-    for i in range(8 * LANG_WORDS):
+    for i in range(STR_LANGS * LANG_WORDS):
         new = word(image, STR_TABLES + 4 * i)
         old = word(stock, STR_TABLES + (ENGLISH * LANG_WORDS + i % LANG_WORDS) * 4)
         if lo <= old < hi:
@@ -177,11 +258,11 @@ def strings(image, stock, data):
                 bad.append(f"table {i // LANG_WORDS} entry {i % LANG_WORDS}")
         elif new != old:                          # (the four About lines: pointers into RAM)
             bad.append(f"table {i // LANG_WORDS} entry {i % LANG_WORDS} ({new:#x} for {old:#x})")
-    check(f"string tables: {8 * LANG_WORDS} entries read as the stock English strings", not bad,
+    check(f"string tables: {STR_LANGS * LANG_WORDS} entries read as the stock English strings", not bad,
           f"{moved} point at a moved string" + ("; wrong: " + ", ".join(bad[:6]) if bad else ""))
     # every other pointer into the pool: aligned words of the stock image outside the string tables,
     # which the new image must still have, and the words of the initialised data
-    tables = range(STR_TABLES, STR_TABLES + 8 * LANG_WORDS * 4)
+    tables = range(STR_TABLES, STR_TABLES + STR_LANGS * LANG_WORDS * 4)
     refs = [(BASE + off, v) for off in range(0, STOCK_LEN - 3, 4)
             for v in struct.unpack_from("<I", stock, off) if lo <= v < hi and BASE + off not in tables]
     gone = [f"{a:#x}" for a, v in refs if word(image, a) != v and not any(x <= a < y for x, y in CODE_REGIONS)]
@@ -242,8 +323,10 @@ def scpi_tree(image, stock):
             link = word(link + 4)
 
     children(0, 0)
-    ram = [f"{a:#x}" for a in range(lo, hi, 4) if 0x20000000 <= word(a) < 0x20010000]
-    check(f"SCPI tree: the table is a tree of {SCPI_NODES} nodes", not problems and len(names) == SCPI_NODES and not ram,
+    ram = [f"{a:#x}" for a in range(lo, hi, 4) if 0x20000000 <= word(a) < RAM_END]
+    count_ok = len(names) == SCPI_NODES if SCPI_NODES is not None else len(names) >= 100
+    check(f"SCPI tree: the table is a tree of {SCPI_NODES if SCPI_NODES is not None else 'at least 100'} nodes",
+          not problems and count_ok and not ram,
           f"{len(names)} nodes, {len(seen)} links" + ("; " + "; ".join(problems[:4]) if problems else "") +
           (f"; RAM pointers at {', '.join(ram[:4])}" if ram else ""))
     check("SCPI tree: :DECode, :SNAP, :MEMory and :SERial are root nodes with a handler of ours", ours == OUR_NODES, " ".join(sorted(ours)))
@@ -252,7 +335,7 @@ def scpi_tree(image, stock):
     # the stock image has no other literal that names the tree's RAM than the two of the readers (now
     # the table's address) and those of the builder and add_node, which are dead code now
     named = [a for a in range(BASE, BASE + STOCK_LEN - 3, 4) if SCPI_RAM[0] <= word(a) < SCPI_RAM[1] and
-             not any(x <= a < y for x, y in CODE_REGIONS) and a in (0x0801DBB0, 0x08028560, 0x0802856C)]
+             not any(x <= a < y for x, y in CODE_REGIONS) and a in SCPI_DEAD_LITERALS]
     check("SCPI tree: the dead builder and add_node still name the RAM (so the table can be rebuilt and checked)", len(named) == 3)
 
 
@@ -311,10 +394,14 @@ def keep_settings(image, stock):
     lo, hi = KEEP_ROUTINE
     a, b = bytearray(image[lo - BASE:hi - BASE]), bytearray(stock[lo - BASE:hi - BASE])
     a[KEEP_SITE - lo:KEEP_SITE - lo + 4] = b[KEEP_SITE - lo:KEEP_SITE - lo + 4] = bytes(4)
-    check("start-up: the rest of FUN_0803F250 is the stock code (the chord's and the file's test, the test of the result, "
-          "both branches)", a == b and image[KEEP_SITE + 4 - BASE:KEEP_SITE + 6 - BASE] == bytes.fromhex("a0b9"), f"{lo:08X}..{hi - 1:08X}")
+    check(f"start-up: the rest of FUN_{KEEP_ROUTINE[0]:08X} is the stock code (the chord's and the file's test, the test of the result, "
+          "both branches)", a == b and image[KEEP_SITE + 4 - BASE:KEEP_SITE + 6 - BASE] == KEEP_CBNZ, f"{lo:08X}..{hi - 1:08X}")
     for lo, hi, what in KEEP_STOCK:
-        check(f"start-up: stock code: {what}", image[lo - BASE:hi - BASE] == stock[lo - BASE:hi - BASE], f"{lo:08X}..{hi - 1:08X}")
+        a, b = bytearray(image[lo - BASE:hi - BASE]), bytearray(stock[lo - BASE:hi - BASE])
+        for s, n in SITES:                        # (a patch site inside the routine: the factory reset's auto-off stores)
+            if lo <= s < hi:
+                a[s - lo:s - lo + n] = b[s - lo:s - lo + n] = bytes(len(a[s - lo:s - lo + n]))
+        check(f"start-up: stock code: {what}", a == b, f"{lo:08X}..{hi - 1:08X}")
 
 
 def own_code(image, stock):
@@ -400,10 +487,24 @@ def own_code_checks(image, stock):
 
 
 def main():
-    upp = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "fw", "build", "usb", "Scope.upp")
-    stock = open(os.path.join(ROOT, "extracted", "mcu_app.bin"), "rb").read()
-    data = open(os.path.join(ROOT, "extracted", "sram_init.bin"), "rb").read()
-    image = open(os.path.join(ROOT, "fw", "build", "mcu_app_patched.bin"), "rb").read()
+    args = sys.argv[1:]
+    opts = {}
+    for name in ("--target", "--build"):
+        if name in args:
+            i = args.index(name)
+            opts[name], args[i:i + 2] = os.path.abspath(args[i + 1]) if name == "--build" else args[i + 1], []
+    if "--target" in opts:                        # (--target a05 too: a05's values taken from its table)
+        use_target(opts["--target"], opts.get("--build"))
+        print(f"      target {TARGET}: values from tools/targets/{TARGET}.py; build {PATHS['build']}")
+        for n in NOTES:
+            print(f"note  {n}")
+    elif "--build" in opts:
+        PATHS["build"] = opts["--build"]
+    build = os.path.join(ROOT, *PATHS["build"].split("/")) if not os.path.isabs(PATHS["build"]) else PATHS["build"]
+    upp = args[0] if args else os.path.join(build, "usb", "Scope.upp")
+    stock = open(os.path.join(ROOT, *PATHS["stock"].split("/")), "rb").read()
+    data = open(os.path.join(ROOT, *PATHS["data"].split("/")), "rb").read()
+    image = open(os.path.join(build, "mcu_app_patched.bin"), "rb").read()
 
     check("image length: the whole application slot", len(image) == APP_LEN and len(stock) == STOCK_LEN, f"{len(image)} (stock {len(stock)})")
     check("vector table unchanged", image[:VECTORS] == stock[:VECTORS])
@@ -438,7 +539,8 @@ def main():
         strings(image, stock, data)
         scpi_tree(image, stock)
         cond = ram2_conditions(image, stock)
-        check("RAM2 (a): a '#' in a USB packet starts no download (the splitter's `bne` at 0801D696 is `b`)", not cond["a"], cond["a"])
+        check(f"RAM2 (a): a '#' in a USB packet starts no download (the splitter's `bne` at {HASH_SITE[0]:08X} is `b`)",
+              not cond["a"], cond["a"])
         check("RAM2 (b): :SERial is a handler of ours that returns 0 and does nothing; the stock :SERial setter is in no "
               "record", not cond["b"], cond["b"])
         check("RAM2 (c): every query handler of ours in the SCPI table is a node of ours (:DECode, :SNAP, :MEMory, "
@@ -449,8 +551,8 @@ def main():
     plain = upp_tool.decode(open(upp, "rb").read())
     check("package file CRC", zlib.crc32(plain[4:]) == struct.unpack_from("<I", plain, 0)[0])
     check("package magic", upp_tool.cstr(plain[0x14:0x20]) == "UpgradePack", upp_tool.cstr(plain[0x14:0x20]))
-    check("package version", upp_tool.cstr(plain[0x04:0x14]) == "V2.5.1", upp_tool.cstr(plain[0x04:0x14]))
-    check("package model", upp_tool.cstr(plain[0xA0:upp_tool.HEADER_SIZE]) == "HDS2202S_LS",
+    check("package version", upp_tool.cstr(plain[0x04:0x14]) == PKG_VERSION, upp_tool.cstr(plain[0x04:0x14]))
+    check("package model", upp_tool.cstr(plain[0xA0:upp_tool.HEADER_SIZE]) == PKG_MODEL,
           upp_tool.cstr(plain[0xA0:upp_tool.HEADER_SIZE]))
     check("FPGA slot empty", plain[0x20:0x60] == bytes(0x40))
     typ, off, size, crc = struct.unpack_from("<IIII", plain, 0x60)

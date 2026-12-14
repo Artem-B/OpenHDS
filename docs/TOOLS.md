@@ -12,7 +12,7 @@ the first lines, for its options. Run them from the project folder.
 |---|---|---|
 | `tools/setup_stock.py` | Checks OWON's update file and unpacks it into `extracted/` | OWON's `Scope.upp` |
 | `tools/build_patch.py` | Compiles `fw/`, applies the patch to the stock image, writes `fw/build/usb/Scope.upp`. Options `--target NAME` (the stock image's table, default `a05`), `--out DIR`, `--build-id N`, `--trace` | stock file, Arm toolchain |
-| `tools/targets/` | One table per stock image (`a05.py`: OWON's V2.5.1; `a08.py`: OWON's HDS2102S_LS V4.10.0): every address, expected byte pattern, checksum, flash / RAM region and input file the build and the SCPI rework (`experiments/ram/scpi_table`) use, and what the sources' stock addresses and numbers are in that image | - |
+| `tools/targets/` | One table per stock image (`a05.py`: OWON's V2.5.1; `a08.py`: OWON's HDS2102S_LS V4.10.0; `c06.py` and `c11.py`: the newer 1 MB board, see below): every address, expected byte pattern, checksum, flash / RAM region and input file the build and the SCPI rework (`experiments/ram/scpi_table`) use, and what the sources' stock addresses and numbers are in that image | - |
 | `tools/target_check.py` | Checks a build against its target's table: no stock address in `fw/` written past `fw/fw_port.h`, every address constant in the objects a value of the table, every patched site and call as planned. `build_patch.py` runs it; by hand: `--target a08` | a build |
 | `tools/stack_check.py` | Deepest stack use of the patch's call chains (limit 520 bytes). `--target NAME` for another stock image | a build |
 | `tools/check_package.py` | Checks the finished image and package independently of the build script; also that the patch's own code holds no way to write the flash (no flash controller register, no unlock key, no stock erase or program routine but keepset's parameter page save) and no system reset | a build |
@@ -68,6 +68,34 @@ python tools/emu/tests/a08_patched.py                                       # th
 a08 is OWON's HDS2102S_LS V4.10.0. **Its build has run in the emulator only and has never been on a scope; it is
 not part of a release.** What it is, what was checked, the risks and a checklist for a first test:
 [V4.10.0.md](V4.10.0.md). The step that unpacks OWON's V4.10.0 file is not in the repository yet; ask in an issue.
+
+### The newer board with 1 MB of flash (`--target c06`, `--target c11`)
+
+Newer scopes have another board: 1 MB of flash, 96 KB of RAM, the program at 0x0800D000. Two of its programs have a
+table in `tools/targets/`:
+
+| Target | Stock program | Emulator test |
+|---|---|---|
+| `c06` | OWON's V6.1.0 package for the HDS320S (model name inside: `HDS2202SE_LSc`) | `tools/emu/tests/c06_boot.py`, `c06_patched.py` |
+| `c11` | V11.0.0 of the HDS242S, from a flash backup of one (OWON offers no V11 file) | `tools/emu/tests/c11_boot.py`, `c11_patched.py` |
+
+```
+python tools/build_patch.py --target c06 --build-id N      # -> fw/build_c06/usb/Scope.upp; needs the stock program unpacked into external/c06_extracted/
+python tools/emu/tests/c06_patched.py                      # against stock V6.1.0 and against the a05 build of the same build id
+```
+
+**Both builds have run in the emulator only and have never been on a scope.** What differs from the other models:
+
+- c06: the patch's multimeter features are compiled out (three of the stock meter's addresses were never found), so
+  the multimeter is OWON's own. No bootloader of that scope has been read: `tools/targets/c06.py` takes the slot's
+  end from the V11 scope's bootloader, and the package is longer than OWON's own, so it depends on that.
+- c11: the stock package is packed from the backup by the build (there is none from OWON), and all of the patch's
+  variables sit in a second RAM area.
+- Both programs have OWON's own FFT and Wave Calc; the patch's plot screens stand back while one is on.
+
+`tools/make_release.py --pair STOCK.upp PATCHED.upp STATUS` adds such a build to the patcher page as one more patch
+(`--pair-owon` when STOCK.upp is OWON's own file). The main build is only ever paired with OWON files that carry the
+program it is built on. The steps that unpack the two stock programs are not in the repository yet; ask in an issue.
 
 ## Over USB (the scope connected, WinUSB driver installed)
 
