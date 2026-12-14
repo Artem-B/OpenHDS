@@ -2743,8 +2743,9 @@ static const char *row_label(unsigned row)
 {
     static const char *const n[ROW_COUNT] = {"Mode", "Source", "Baud", "Format", "Stop on", "View", "Result text",
                                              "Log to file", "Serial out", "Menu style", "Theme", "Menus", "Packet log"};
-    if (S.proto == M_BODE && row >= ROW_SOURCE && row <= ROW_VIEW)     /* (Source has no meaning for Bode: always CH2 against CH1) */
-        return row == ROW_SOURCE ? "Refine" : row == ROW_BAUD ? "Start" : row == ROW_FORMAT ? "Stop" : row == ROW_STOP ? "Points/decade" : "Amplitude";
+    if (S.proto == M_BODE && row >= ROW_SOURCE && row <= ROW_PLACE)    /* (Input: which channel has Gen Out and the circuit's input; the other is its output) */
+        return row == ROW_SOURCE ? "Refine" : row == ROW_BAUD ? "Start" : row == ROW_FORMAT ? "Stop" : row == ROW_STOP ? "Points/decade"
+                                 : row == ROW_VIEW ? "Amplitude" : "Input";
     if (S.proto == M_FFT && row >= ROW_BAUD && row <= ROW_STOP)       /* (the last two are the plot screen's) */
         return row == ROW_BAUD ? "Scale" : row == ROW_FORMAT ? "Window" : "Average";
     if (row == ROW_FORMAT && S.proto >= P_COUNT)
@@ -2812,7 +2813,10 @@ static int row_text(unsigned row, char *out)
             p = put_str(p, view_name(S.view));
         break;
     case ROW_PLACE:
-        p = put_str(p, place[S.place < PLACE_COUNT ? S.place : 0]);
+        if (S.proto == M_BODE)                    /* the Input row (option bit 3) */
+            p = put_str(p, S.aopt & 8u ? "CH2" : "CH1");
+        else
+            p = put_str(p, place[S.place < PLACE_COUNT ? S.place : 0]);
         break;
     case ROW_LOG:
         return S.logging ? MV_ON : MV_OFF;
@@ -2895,7 +2899,10 @@ static void row_change(unsigned row, int dir)
         S.page = S.pkt = S.sub = 0;
         break;
     case ROW_PLACE:
-        step(&S.place, dir, PLACE_COUNT);
+        if (S.proto != M_BODE)
+            step(&S.place, dir, PLACE_COUNT);
+        else if (!S.hunt)
+            S.aopt ^= 8u;
         break;
     case ROW_LOG:
         S.logging ^= 1;
@@ -4051,8 +4058,11 @@ int scpi_decode(const char *arg)
     }
     case 'o': {                                   /* OPT <n>; Bode: OPT <n> <start> <stop>, the frequencies' indexes (0 = 10 Hz .. 19 = 20 MHz) */
         const char *w = word2(arg);
-        if (S.proto >= P_COUNT && *w >= '0' && *w <= '9')
-            S.aopt = (uint8_t)(S.proto == M_BODE ? (*w - '0') & 7 : (*w - '0') % ana_opts(S.proto));      /* (Bode: + 4 = Refine) */
+        if (S.proto >= P_COUNT && *w >= '0' && *w <= '9') {
+            const char *d = w;
+            int v = arg_num(&d, 2);               /* (Bode: + 4 = Refine, + 8 = Input CH2: up to 15) */
+            S.aopt = (uint8_t)(S.proto == M_BODE ? v & 15 : (*w - '0') % ana_opts(S.proto));
+        }
         if (S.proto == M_BODE && !S.hunt)
             for (int k = 0; k < 2; k++) {
                 w = word2(w);

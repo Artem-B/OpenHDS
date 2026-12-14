@@ -273,6 +273,9 @@ reads -3 dB and -45 degrees at its corner frequency. The scope sweeps its own ge
 
 **Wiring.** Gen Out to the circuit's input and to CH1. The circuit's output to CH2. Both channels on, and each
 channel's probe setting right for what is plugged in: a plain wire on a channel set to 10X reads 20 dB too high.
+That is the usual way round (CH1 the reference, CH2 the circuit's output, the gain CH2 / CH1). To wire it the other
+way, set the list's **Input** row to CH2 (from build 30025360 on): Gen Out and the circuit's input then go to CH2 and
+its output to CH1.
 
 **Run.** The first Run after the screen was opened says what is about to happen and switches nothing:
 
@@ -303,6 +306,7 @@ both channels. At the end the time base, both V/div and the sweep mode are as th
 | **Start**, **Stop** | 10 Hz to 20 MHz in 1-2-5 steps | 100 Hz and 1 MHz at first |
 | **Points/decade** | 5, 10, 20, 50 | With Screen memory = Strips a sweep holds up to 251 points, without it 58: a sweep that would have more takes fewer a decade |
 | **Amplitude** | 20 mV to 5 V in 1-2-5 steps | The generator's own amplitude setting |
+| **Input** | CH1, CH2 | Which channel has Gen Out and the circuit's input; the other one is the output. In the place of Result text, which the other modes have there (from build 30025360 on) |
 
 ![The Bode screen's settings](img/plot_bode_settings.png)
 
@@ -329,7 +333,10 @@ both channels. At the end the time base, both V/div and the sweep mode are as th
 
 **What the marks mean.** `low` behind a point: the output's sine was under 2 ADC codes even at the smallest V/div;
 the numbers are rough. `no output`: nothing of that frequency on CH2. `--`: the scope cannot sample that frequency
-fast enough. "No signal on CH1: connect Gen Out to CH1": the sweep ends, since there is nothing to compare with.
+fast enough. "No signal on CH1: connect Gen Out to CH1": the sweep ends, since there is nothing to compare with
+(with Input = CH2 it names CH2). "no signal on CH2 (the output)" after a sweep: not one point had a sine on the
+output's channel, so nothing is connected there, or the wiring is the other way round (from build 30025360 on; before,
+the line showed a range of numbers that were only that channel's noise).
 "The sweep's points are gone: Run again": a sweep with more than 58 points lives in memory that Screen memory =
 Strips frees, and that was given up (Strips switched off, or another mode).
 
@@ -341,7 +348,7 @@ Strips frees, and that was given up (Strips switched off, or another mode).
 - CH1 and CH2 share their ground: no floating measurements.
 - While a sweep runs, a change of Mode or of the screen only stops it; press again for the change.
 - Over USB: `:DECode PROTO BODE`, `:DECode OPT <n> <start> <stop>` (n: 0 to 3 = 5, 10, 20, 50 a decade, plus 4 for
-  Refine; start and stop: 0 = 10 Hz to 19 = 20 MHz in 1-2-5 steps), `:DECode RUN` (it starts at once: no notice),
+  Refine, plus 8 for Input = CH2; start and stop: 0 = 10 Hz to 19 = 20 MHz in 1-2-5 steps), `:DECode RUN` (it starts at once: no notice),
   `:DECode?` for the lines.
 
 **Marks in Meas.** Some values come with a mark that says how far to trust them:

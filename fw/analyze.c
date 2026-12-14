@@ -28,7 +28,7 @@
 
 #define MAGIC_PULSE 0x50554C53u          /* "PULS" */
 
-enum { E_OK, E_FLAT, E_BUSY, E_NOMASK, E_NOLIM, E_MOVED, E_NOPULSE, E_NOGEN, E_CHOFF, E_SPAN, E_NOIN, E_LOST };
+enum { E_OK, E_FLAT, E_BUSY, E_NOMASK, E_NOLIM, E_MOVED, E_NOPULSE, E_NOGEN, E_CHOFF, E_SPAN, E_NOIN, E_LOST, E_NOIN2 };
 
 #define FP_COLS 131                      /* the FFT plot's columns: one to two pixels of its 262 */
 typedef struct { float lo, hi, sum; } stat_t;
@@ -540,7 +540,36 @@ static float atan_deg(float y, float x)              /* atan2 in degrees, -180 .
 
 /* the fit over the whole periods of `per` samples in the first n samples; 0 = not possible (a period under 4 samples
  * or longer than the record). Nothing of the frequency on CH1: amp[0] is 0 and db, ph mean nothing. */
-static __attribute__((noinline)) int gain_fit(float per, uint32_t n, gres_t *r)
+/* The sums to a result. Its own routine, so that its locals are not on the stack while the record is read. */
+static __attribute__((noinline)) int gain_out(const gf_t *g, gres_t *r, int in)
+{
+    int out = in ^ 1;
+    float inv = 1.0f / (float)g->n, pw[2], ii[2], qq[2];
+    for (int k = 0; k < 2; k++) {
+        ii[k] = g->ic[k] - g->sx[k] * inv * g->sc;
+        qq[k] = g->qs[k] - g->sx[k] * inv * g->ss;
+        pw[k] = ii[k] * ii[k] + qq[k] * qq[k];
+        r->amp[k] = 2.0f * root(pw[k]) * inv;
+        r->clip[k] = g->mx[k] >= 127 || g->mn[k] <= -127;
+        r->span[k] = (uint8_t)(g->mx[k] - g->mn[k]);
+    }
+    r->db = -99.9f;
+    r->ph = 0.0f;
+    if (!(pw[in] > 0.0f))
+        return 1;
+    float va = vdiv(in), vb = vdiv(out);
+    r->db = pw[out] > 0.0f ? db10(pw[out] / pw[in]) : -99.9f;
+    if (va > 0.0f && vb > 0.0f && r->db > -99.0f)
+        r->db += db10(vb / va * (vb / va));
+    r->ph = atan_deg(qq[in] * ii[out] - qq[out] * ii[in], ii[in] * ii[out] + qq[in] * qq[out]);
+    if (r->ph > -0.05f && r->ph < 0.05f)             /* (no "-0.0") */
+        r->ph = 0.0f;
+    if (r->db > -0.05f && r->db < 0.05f)
+        r->db = 0.0f;
+    return 1;
+}
+
+static __attribute__((noinline)) int gain_fit(float per, uint32_t n, gres_t *r, int in)   /* in: the input's channel, 0 or 1 */
 {
     gf_t g;
     if (!(per >= 4.0f) || per > (float)n)
@@ -557,36 +586,14 @@ static __attribute__((noinline)) int gain_fit(float per, uint32_t n, gres_t *r)
     if (g.n > n)
         g.n = n;
     fifo_read2(n, gf_feed, &g);
-    float inv = 1.0f / (float)g.n, pw[2], ii[2], qq[2];
-    for (int k = 0; k < 2; k++) {
-        ii[k] = g.ic[k] - g.sx[k] * inv * g.sc;
-        qq[k] = g.qs[k] - g.sx[k] * inv * g.ss;
-        pw[k] = ii[k] * ii[k] + qq[k] * qq[k];
-        r->amp[k] = 2.0f * root(pw[k]) * inv;
-        r->clip[k] = g.mx[k] >= 127 || g.mn[k] <= -127;
-        r->span[k] = (uint8_t)(g.mx[k] - g.mn[k]);
-    }
-    r->db = -99.9f;
-    r->ph = 0.0f;
-    if (!(pw[0] > 0.0f))
-        return 1;
-    float va = vdiv(0), vb = vdiv(1);
-    r->db = pw[1] > 0.0f ? db10(pw[1] / pw[0]) : -99.9f;
-    if (va > 0.0f && vb > 0.0f && r->db > -99.0f)
-        r->db += db10(vb / va * (vb / va));
-    r->ph = atan_deg(qq[0] * ii[1] - qq[1] * ii[0], ii[0] * ii[1] + qq[0] * qq[1]);
-    if (r->ph > -0.05f && r->ph < 0.05f)             /* (no "-0.0") */
-        r->ph = 0.0f;
-    if (r->db > -0.05f && r->db < 0.05f)
-        r->db = 0.0f;
-    return 1;
+    return gain_out(&g, r, in);
 }
 
 static __attribute__((noinline)) void run_gain(ana_t *a, int ch, uint32_t n)
 {
     gres_t r;
     a->gflag = GF_NONE;
-    if (ch > 1 || !FW_CH_ON(ch ^ 1) || !gain_fit(a->m[0].per, n, &r) || !(r.amp[0] > 0.0f))   /* (not has2: an output lost */
+    if (ch > 1 || !FW_CH_ON(ch ^ 1) || !gain_fit(a->m[0].per, n, &r, 0) || !(r.amp[0] > 0.0f))   /* (not has2: an output lost */
         return;                                      /* in the noise has no edges, and counts) */
     a->gain_db = r.db;
     a->phase = r.ph;
@@ -1504,6 +1511,7 @@ static char *pl_hz(char *p, float f);
 #define RF_WANT 0x01u                    /* `rf`: Refine is Auto for this sweep */
 #define RF_REF  0x02u                    /* the points have places of their own (the refinement has begun): not the even grid */
 #define RF_NEW  0x04u                    /* a point was put in during this pass over the sweep */
+#define RF_IN2  0x08u                    /* Input = CH2: the generator and the circuit's input are on CH2, its output on CH1 (option bit 3) */
 #define RF_PASS 0x10u                    /* bits 4 .. 6: passes made */
 #define POS_MAX 32767u                   /* a point's place, in 128ths of a step of the even grid: point k of that grid is at k x 128 exactly, */
 #define POS_STEP 128u                    /* a point put in between two halves their distance (seven times, at most); 251 points reach 32000 */
@@ -1755,7 +1763,7 @@ int ana_bode_begin(void *st, unsigned f0, unsigned f1, int opt)
     b->v0[0] = vdiv(0);
     b->v0[1] = vdiv(1);
     b->on = 1;
-    b->rf = opt >= 0 && (opt & 4) ? RF_WANT : 0;     /* Refine: Auto */
+    b->rf = (uint8_t)(opt >= 0 ? (opt & 4 ? RF_WANT : 0u) | (opt & 8 ? RF_IN2 : 0u) : 0u);     /* Refine: Auto; Input: CH2 */
     b->gsave = (uint8_t)((FW_GEN_WAVE & 7u) | (FW_GEN_ON == 1 ? 0x80u : 0u));
     b->tries = BODE_START;                           /* (the generator and the first frequency: ana_bode_tune, next) */
     return 1;
@@ -1881,12 +1889,13 @@ static __attribute__((noinline)) int run_bode(bode_t *b, uint32_t n, uint32_t ra
     }
     b->rate = rate ? rate : 1;
     unsigned k = bode_k(b), f = BO_ON | BO_FIT;
-    int ok = gain_fit((float)b->rate / bode_freq(b, k), n, &r);
+    int in = b->rf & RF_IN2 ? 1 : 0;                 /* the input's channel; the other one is the output */
+    int ok = gain_fit((float)b->rate / bode_freq(b, k), n, &r, in);
     BG(b)[k] = (int16_t)(!ok ? BP_NONE : r.db <= -99.0f ? BP_NOOUT : (int)(r.db * 10.0f + (r.db < 0.0f ? -0.5f : 0.5f)));
     BP(b)[k] = (int16_t)(ok ? (int)(r.ph * 10.0f + (r.ph < 0.0f ? -0.5f : 0.5f)) : 0);
     if (ok) {
         f |= (r.clip[0] ? BO_CLIP0 : r.span[0] < 50 ? BO_SMALL0 : 0u) | (r.clip[1] ? BO_CLIP1 : r.span[1] < 50 ? BO_SMALL1 : 0u);
-        f |= (r.amp[0] < 2.0f ? BO_NOIN : 0u) | (r.amp[1] < 2.0f ? BO_LOW : 0u);
+        f |= (r.amp[in] < 2.0f ? BO_NOIN : 0u) | (r.amp[in ^ 1] < 2.0f ? BO_LOW : 0u);
     }
     b->on = (uint8_t)f;
     return 0;
@@ -1910,7 +1919,7 @@ int ana_bode_step(void *st)                          /* 1 = the sweep has ended 
         return 0;
     }
     if (f & BO_NOIN) {                               /* nothing to compare with (and no finer V/div to try) */
-        b->err = E_NOIN;
+        b->err = b->rf & RF_IN2 ? E_NOIN2 : E_NOIN;
         return 1;                                    /* (the caller ends it: ana_bode_end, with the scope running) */
     }
     pt_low_put(b, k, f & BO_LOW);
@@ -1944,7 +1953,7 @@ static char *bode_point(char *p, const bode_t *b, unsigned k)   /* "1.592kHz -3.
 static int bode_line(const bode_t *b, unsigned line, char *o)
 {
     char *p = o;
-    unsigned pk = 0, have = 0, cur = bode_cur(b);
+    unsigned pk = 0, have = 0, cur = bode_cur(b), lows;
     if (b->cur && !cur) {                            /* (the freed area was lost after the sweep) */
         if (line)
             return 0;
@@ -1970,6 +1979,14 @@ static int bode_line(const bode_t *b, unsigned line, char *o)
         }
         if (cur < b->n) {
             p = put_s(p, " stopped");
+            break;
+        }
+        /* Not one point with a sine on the output's channel: the numbers are that channel's noise against the input.
+         * Say what to look at (a user, 2026-12-13: Gen Out on CH1 alone gave "-70" and a random phase). */
+        for (lows = 0; lows < cur && pt_low(b, lows); lows++)
+            ;
+        if (lows == cur) {
+            p = put_s(put_s(p, "  no signal on CH"), b->rf & RF_IN2 ? "1 (the output)" : "2 (the output)");
             break;
         }
         if (!have)
@@ -2467,8 +2484,8 @@ int ana_line(const void *st, int mode, int opt, int ch, unsigned line, char *out
                                       "No mask yet: Learn on a good capture", "No limits yet: Learn on a good capture",
                                       "V/div or position changed: Learn again", "No whole pulse in this capture",
                                       "This model has no generator", "CH1 and CH2 must be on", "Stop must be above Start",
-                                      "No signal on CH1: connect Gen Out to CH1", "The sweep's points are gone: Run again", "", "", "",
-                                      ""};
+                                      "No signal on CH1: connect Gen Out to CH1", "The sweep's points are gone: Run again",
+                                      "No signal on CH2: connect Gen Out to CH2", "", "", ""};
     const ana_t *a = st;
     char *p = out;
     if (mode == M_FFT)

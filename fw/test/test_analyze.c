@@ -736,6 +736,7 @@ static void test_gain(void)
  * ana_bode_arm says so, "capture", ana_run, until that returns 1. */
 static double bode_fc = 1591.55, bode_in = 1.0;
 static int bode_mode;                                     /* 0 low-pass, 1 no input (the output is off), 2 no output, 3 a sharp band-pass */
+static int bode_swap;                                     /* 1: wired the other way round - Gen Out and the circuit's input on CH2, its output on CH1 */
 static double dds_hz(void) { return ((double)dds48_hi * 4294967296.0 + dds48_lo) * 125e6 / 281474976710656.0; }
 
 static uint32_t bode_capture(uint32_t n)
@@ -749,9 +750,10 @@ static uint32_t bode_capture(uint32_t n)
     }
     for (uint32_t i = 0; i < n; i++) {
         double x = 2 * M_PI * f * i / rate + 0.3;
-        double a = in * sin(x) / VD[vd_idx[0]] * 25 + noise(), b = in * g * sin(x + ph) / VD[vd_idx[1]] * 25 + noise();
-        sig[0][i] = (int8_t)lrint(a > 127 ? 127 : a < -128 ? -128 : a);
-        sig[1][i] = (int8_t)lrint(b > 127 ? 127 : b < -128 ? -128 : b);
+        int ci = bode_swap ? 1 : 0, co = ci ^ 1;
+        double a = in * sin(x) / VD[vd_idx[ci]] * 25 + noise(), b = in * g * sin(x + ph) / VD[vd_idx[co]] * 25 + noise();
+        sig[ci][i] = (int8_t)lrint(a > 127 ? 127 : a < -128 ? -128 : a);
+        sig[co][i] = (int8_t)lrint(b > 127 ? 127 : b < -128 ? -128 : b);
     }
     return (uint32_t)rate;
 }
@@ -921,7 +923,43 @@ static void test_bode(void)
     bode_begin_t(st, 6, 9, 0);
     CHECK(bode_loop(st, &shots), "no output: no end");
     CHECK(ana_line(st, M_BODE, 0, 0, 3, line) && !strcmp(line, "#1 1.000kHz no output"), "no output: %s", line);
+    /* ... and the sweep's own line says what to check, in place of a range of numbers that mean nothing (a user,
+     * 2026-12-13: Gen Out on CH1 alone gave "-70" and a random phase, with nothing to say why) */
+    CHECK(ana_line(st, M_BODE, 0, 0, 0, line) && !strcmp(line, "Bode 6/6  no signal on CH2 (the output)"), "no output, the summary: %s", line);
     bode_mode = 0;
+    /* Input = CH2 (option bit 3): the same circuit wired the other way round gives the same curve */
+    {
+        char normal[64], other[64];
+        ana_reset(st);
+        bode_begin_t(st, 3, 9, 1);
+        CHECK(bode_loop(st, &shots), "Input CH1: no end");
+        ana_line(st, M_BODE, 0, 0, 0, normal);
+        bode_swap = 1;
+        ana_reset(st);
+        bode_begin_t(st, 3, 9, 1 | 8);
+        CHECK(bode_loop(st, &shots), "Input CH2: no end");
+        ana_line(st, M_BODE, 0, 0, 0, other);
+        CHECK(strstr(normal, "-3dB 1.5") && !strncmp(normal, other, 22), "Input CH2: '%s' against '%s'", other, normal);
+        ana_line(st, M_BODE, 0, 0, 1, line);
+        CHECK(!strncmp(line, "highest 0.0dB", 13) || !strncmp(line, "highest -0.0dB", 14), "Input CH2, the highest gain: %s", line);
+        bode_mode = 1;                                    /* nothing on the input, which is CH2 now */
+        ana_reset(st);
+        bode_begin_t(st, 6, 9, 8);
+        CHECK(bode_loop(st, &shots) && shots <= 8, "Input CH2, no input: %d shots", shots);
+        CHECK(ana_line(st, M_BODE, 0, 0, 0, line) && !strcmp(line, "No signal on CH2: connect Gen Out to CH2"), "Input CH2, no input: %s", line);
+        bode_mode = 2;                                    /* nothing on the output, which is CH1 now */
+        ana_reset(st);
+        bode_begin_t(st, 6, 9, 8);
+        CHECK(bode_loop(st, &shots), "Input CH2, no output: no end");
+        CHECK(ana_line(st, M_BODE, 0, 0, 0, line) && !strcmp(line, "Bode 6/6  no signal on CH1 (the output)"), "Input CH2, no output: %s", line);
+        bode_mode = 0;
+        bode_swap = 0;                                    /* wired as usual with Input = CH2: the curve upside down, no error */
+        ana_reset(st);
+        bode_begin_t(st, 3, 9, 1 | 8);
+        CHECK(bode_loop(st, &shots), "Input CH2, wired the usual way: no end");
+        ana_line(st, M_BODE, 0, 0, 1, line);
+        CHECK(!strncmp(line, "highest ", 8) && atof(line + 8) > 10.0, "Input CH2, wired the usual way: %s", line);
+    }
     /* what cannot start */
     ana_reset(st);
     CHECK(!bode_begin_t(st, 9, 9, 0) && ana_line(st, M_BODE, 0, 0, 0, line) && !strcmp(line, "Stop must be above Start"), "span: %s", line);

@@ -18393,6 +18393,31 @@ static void section58(void)
     CHECK(S.aopt == 0, "58.4b2 Refine Off: %02X", S.aopt);
     set("OPT 5");
     CHECK(S.aopt == 5, "58.4b2 OPT 5 = 10 a decade with Refine: %02X", S.aopt);
+    /* 58.4b3 (2026-12-14, from a user's question in the Discussions) the Input row, in the Result text row's place:
+     * which channel has Gen Out and the circuit's input, CH1 or CH2 (option bit 3); kept by the other rows */
+    CHECK(!strcmp(DECODE_MENU.label(ROW_PLACE), "Input") && !strcmp(row_value(ROW_PLACE), "CH1"), "58.4b3 the Input row: %s %s", DECODE_MENU.label(ROW_PLACE),
+          row_value(ROW_PLACE));
+    {
+        unsigned place = S.place, s0 = bode_set_idx(0), s1 = bode_set_idx(1);
+        DECODE_MENU.change(ROW_PLACE, 1);
+        CHECK(S.aopt == 13 && !strcmp(row_value(ROW_PLACE), "CH2") && S.place == place, "58.4b3 Input CH2: option %02X, value %s, Result text %u", S.aopt,
+              row_value(ROW_PLACE), S.place);
+        DECODE_MENU.change(ROW_STOP, 1);
+        DECODE_MENU.change(ROW_SOURCE, 1);
+        CHECK(S.aopt == 10 && !strcmp(row_value(ROW_PLACE), "CH2"), "58.4b3 Points and Refine stepped, Input kept: %02X", S.aopt);
+        DECODE_MENU.change(ROW_PLACE, -1);
+        CHECK(S.aopt == 2 && !strcmp(row_value(ROW_PLACE), "CH1"), "58.4b3 Input CH1 again: %02X", S.aopt);
+        set("OPT 13");
+        CHECK(S.aopt == 13, "58.4b3 OPT 13 = 10 a decade, Refine, Input CH2: %02X", S.aopt);
+        set("OPT 9 3 9");
+        CHECK(S.aopt == 9 && bode_set_idx(0) == 3 && bode_set_idx(1) == 9, "58.4b3 OPT 9 3 9: %02X, %u..%u", S.aopt, bode_set_idx(0), bode_set_idx(1));
+        set("PROTO Meas");                               /* in another mode the row is Result text again */
+        CHECK(!strcmp(DECODE_MENU.label(ROW_PLACE), "Result text"), "58.4b3 the row in Meas: %s", DECODE_MENU.label(ROW_PLACE));
+        set("PROTO BODE");
+        set("OPT 5");
+        bode_set_put(0, s0);
+        bode_set_put(1, s1);
+    }
     set("OPT 0");
     /* 58.4c up with the marker on: a sweep of the decade around it; down: Start .. Stop again. Not before the question
      * was answered, not without a marker, and never the channel's V/div */
