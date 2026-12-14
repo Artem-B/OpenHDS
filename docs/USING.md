@@ -26,6 +26,25 @@ screen, XY is OWON's XY mode, and FFT and Bode are plot screens of OpenHDS with 
 
 **Menu style** in the System list chooses between the side panel and the full width.
 
+### Without a list: F1 to F4
+
+On the plain scope screen **F1** to **F4** are quick keys (from build 30018518 on; before, they did nothing there):
+
+| Key | What it does |
+|---|---|
+| F1 Time | The arrows change the time base (up / down) and the horizontal position (left / right) |
+| F2 Cursor | Steps the cursor type: off, CH1 voltage, CH2 voltage, time. With cursors on, the arrows move them |
+| F3 A / B | Which cursor the arrows move. The first press shows it; pressed again within three seconds it steps to the next of A, B and A+B (both together) |
+| F4 Single | A single-shot trigger: the sweep becomes Single and the scope waits for one capture. Run/Stop arms the next one. F4 again puts the sweep back to Auto |
+
+The four names show on the bottom edge of the plot for three seconds: `Time`, the cursor type, the active cursor
+and the trigger sweep, with the one the arrows act on marked. An arrow press then shows the new value on the same line.
+
+![F1 to F4 on the scope screen: time cursors on, cursor A has the arrows](img/scope_quick_keys.png)
+
+For a channel's volts per division and position, press **CH** and close the list again (CH or Back): the arrows
+then act on that channel. Hori and Trigger work the same way for the time base and the trigger level. Not in XY mode.
+
 ## The System list
 
 Brightness, Backlight, Menu time and Shutdown time are the scope's own settings. The rest:
@@ -73,6 +92,11 @@ The desktop app does the same without Python: **Device** dialog > **Files**, tic
 ![The app's Files page after a fetch](img/app_files.png)
 
 In safe mode (Back held while switching on) the file is OWON's own export.
+
+**Screenshots** work the same way: **File type** Image > **Save file** writes `image1.bmp` ... `image4.bmp`. The scope
+is busy for about ten seconds while it writes one. Up to build 29977833 a screenshot saved from this list was not
+written at all (the scope said "Image saved" all the same); from build 30018518 on it is, and the picture is the
+screen without the list.
 
 **Service** holds the four actions that can't be undone. Each needs two presses of **right** on its row, the
 second within 4 seconds, and only keys on the scope itself count, not keys sent over USB. OWON's own confirmation

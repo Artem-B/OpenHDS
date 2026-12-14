@@ -328,6 +328,10 @@ pixel 16 bits RGB565, little-endian. In scope mode it is the picture the FPGA co
 read back in about 5.5 s; in multimeter mode it is the menu layer itself in the theme's colours, about 0.6 s (since
 29296276; before, multimeter pictures could come back with blocks out of place). USB only. Works in safe mode too.
 
+Read the whole reply. From build 30018518 on a reply that is not read is given up after 0.1 s and the scope carries
+on. **Before that build, a program that sent `:SNAP?` and then stopped reading switched the scope off**: the
+firmware kept trying to send for minutes, and the scope's watchdog turns it off after about 13 seconds.
+
 ## `:SERial`
 
 Does nothing, as a set and as a query. In OWON's firmware it rewrote the scope's model string and wrote the flash.

@@ -67,7 +67,9 @@ More in the short [disclaimer](#disclaimer).
 - **Plot screens** in place of the scope screen, chosen where XY mode is: the FFT's spectrum, and a Bode plot (gain
   and phase of CH2 against CH1 over frequency, on models with a generator) with markers, a zoom to a marker or
   between two, and extra points where the curve bends ([DECODING.md](docs/DECODING.md#the-plot-screens-fft-and-bode)).
-- **List menus** in place of the bar along the bottom, for the trigger, channel, time base and system menus.
+- **List menus** in place of the bar along the bottom, for the trigger, channel, time base and system menus. With no
+  list open, F1 to F4 are quick keys: the time base on the arrows, the cursor type, which cursor moves, a single-shot
+  trigger.
   In multimeter mode the System key opens the system list over the new meter screen. A list's keys go to it
   alone, a quick tap while the scope is busy still counts, and with Screen memory = Strips a held arrow moves
   one row per picture.

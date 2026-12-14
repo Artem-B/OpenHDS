@@ -144,6 +144,7 @@ static uint64_t msc_mem[8 + 513 + 8];
 #define FW_MSC_BUF_N       4096u
 
 static unsigned n_requests;                              /* readout requests (FPGA 0x3A = 1) */
+static int reg_a5;
 static int readout_mode, reg_4d;                         /* last values written to FPGA 0x39 and 0x4D */
 static int reg_26 = -1;                                  /* ... and to 0x26, the roll flag (-1: never written) */
 static unsigned n_mode_writes, n_26_writes;              /* writes of 0x39 and of 0x26 */
@@ -206,6 +207,8 @@ static void f_write_reg(int reg, int v)
     }
     if (reg == 0x4D)
         reg_4d = v;
+    if (reg == 0xA5)
+        reg_a5 = v;                                      /* the screen read-back's switch (:SNAP?) */
     if (reg == 0x3A && v) {
         fifo_pos[0] = fifo_pos[1] = -2;                  /* two throwaway reads, then the record */
         n_requests++;
@@ -1013,7 +1016,17 @@ static void f_wave_save(int name, int src)               /* FUN_080242C4: draws 
     f_popup_set(0x25);
     display_pass();
 }
-static void f_image_save(int n) { logc("image_save(%d)", n); }                             /* FUN_0803C3B0 */
+/* FUN_080410A0(path): the screen to that file. (Step 59: the stock wrapper FUN_0803C3B0(n) is no longer called. It
+ * appends 16 bytes of its own stack that nothing set to "1:/image<n>.bmp", and reached from the Save list those were
+ * not empty: the writer got a name like "1:/image1.bmp\xD2+" and no file came of it, under "Image saved".) The path
+ * handed over must end where the name ends. */
+static void f_image_write(const char *path)
+{
+    size_t n = strnlen(path, 32);
+    if (n != 13 || strncmp(path, "1:/image", 8) || path[8] < '1' || path[8] > '4' || strcmp(path + 9, ".bmp"))
+        printf("FAIL the image writer got the path '%.32s' (%u characters)\n", path, (unsigned)n);
+    logc("image_save(%d)", path[8] - '0');
+}
 static char     display_line[64];                        /* the first text of the last frame a routine of ours asked for, */
 static unsigned display_shown;                           /* and whether that frame was flushed */
 static void f_display(int flush)                         /* FUN_0801858C */
@@ -1060,7 +1073,7 @@ static void f_menu_open(int n)                           /* menu_open 0x080412D0
 #define fw_ref_redraw       f_ref_redraw
 #define fw_ref_info         f_ref_info
 #define fw_wave_save        f_wave_save
-#define fw_image_save       f_image_save
+#define fw_image_write      f_image_write
 #define fw_display          f_display
 #define FW_POPUP_ON         (f_popup_on)
 #define FW_POPUP_ID         (f_popup)
@@ -2359,6 +2372,8 @@ static void menu_pass(int key, unsigned ms)
  * leaves no soft key enabled while the bar is hidden (FUN_080246D0), decode_task, and `ms` go by. */
 static unsigned n_dropped;                               /* keys the key task dropped while a confirmation waited */
 static int hold_split;                                   /* half of a pass's ms go by between the display task and decode_task */
+#define YB y_last()                                      /* the bottom block's last line: 206 on the plain scope screen, 174 over a soft-key bar */
+static int mid_release;                                  /* 40.25e: the key of the panel is let go while its handler runs, before the display task */
 static void sys_pass(unsigned ms)
 {
     int key = 0;
@@ -2401,6 +2416,11 @@ static void sys_pass(unsigned ms)
     }
     if (f_menu_visible == 0)
         memset(key_enabled, 0, sizeof key_enabled);
+    if (mid_release) {                                   /* (while the key's own handler ran: a range switch, a relay, takes long) */
+        mid_release = 0;
+        phys_key = 0;
+        f_key_raw = key_code[0];
+    }
     display_pass();
     if (hold_split && f_key_hold)                        /* (section 36: SysTick runs during the display pass too) */
         f_key_hold += ms / 2;
@@ -3676,6 +3696,35 @@ int main(int argc, char **argv)
     scpi_snap("");
     f_scpi_query = 0;
     CHECK(delay_total == 100 + 40 * 50, "screenshot waits %u ms in total", delay_total);
+    /* 11b (2026-12-14, found on the scope: it switched itself off). A host that asks for the picture and stops reading -
+     * a program that crashed, a read that timed out - left 2400 packets to send through the stock send, which waits
+     * 92 ms for each: 220 s in one main-loop pass, and the watchdog switches the scope off after 12.8 s. The picture is
+     * given up as soon as one packet is not taken, as `:MEMory?` does it; the read-back is switched off all the same. */
+    for (int dmm = 0; dmm < 2; dmm++) {
+        uint64_t t0;
+        f_mode = dmm ? 2 : 0;
+        usb_armed = 0;
+        host_n = host_pkts = usb_arms = usb_overruns = usb_bad_args = usb_timeouts = 0;
+        host_quota = -1;                                 /* a host that reads: the whole picture, no packet written over another */
+        t0 = now_ns;
+        f_scpi_query = 1;
+        scpi_snap("");
+        CHECK(host_n == 4 + 153600 && rx_len() == 153600 && !usb_overruns && !usb_bad_args, "11b %s: a reading host got %u bytes, length %u, %u overruns",
+              dmm ? "multimeter" : "scope", host_n, rx_len(), usb_overruns);
+        usb_armed = 0;
+        host_n = host_pkts = usb_arms = usb_overruns = usb_bad_args = usb_timeouts = 0;
+        host_quota = 6;                                  /* the length and five packets, then nothing more is read */
+        t0 = now_ns;
+        scpi_snap("");
+        f_scpi_query = 0;
+        host_quota = -1;
+        CHECK((now_ns - t0) / 1000000u < 4000 && host_n <= 4 + 6 * 64, "11b %s: a host that stops reading held the main loop for %u ms (the watchdog: 12800), %u bytes went out",
+              dmm ? "multimeter" : "scope", (unsigned)((now_ns - t0) / 1000000u), host_n);
+        CHECK(dmm || reg_a5 == 0, "11b the screen read-back was left on (%u)", (unsigned)reg_a5);
+        usb_armed = 0;
+        usb_busy = 0;
+    }
+    f_mode = 0;
     set_mode(P_DMX);
     S.ch = SRC_CH1;
     /* (TEST, the colour swatches, was taken out 2026-12-04: 40.15) */
@@ -5438,6 +5487,77 @@ int main(int argc, char **argv)
         for (int k = 1; k <= 4; k++)
             menu_pass(k, 30);
         CHECK(n_keys == 0 && !n_soft_wake && f_menu_visible == 0 && !n_bar_frames, "list closed: soft keys woke the stock bar (%u calls, %u wakes)", n_keys, n_soft_wake);
+        /* step 62 (issues 8 and 9; the keys as the user chose them 2026-12-14): with no list open F1 gives the arrows to
+         * the time base, F2 steps the cursor type (off, CH1 voltage, CH2 voltage, time), F3 says which cursor the arrows
+         * move (A, B, A+B) and F4 is the single-shot trigger. OWON's own focus byte and cursor state are set, so the
+         * arrows then do what they do after the stock keys; the four names go on the bottom edge line for 3 s. */
+        {
+            ch_on[0] = ch_on[1] = 1;
+            f_cur_type = 3;                              /* cursors off */
+            f_cur_mode = 2;
+            f_cur_sel = 0;
+            f_focus = 1;
+            f_sel_ch = 1;
+            n_keys = 0;
+            menu_pass(1, 30);
+            CHECK(f_focus == 3 && f_sel_ch == 1 && n_keys == 0 && !n_soft_wake && f_menu_visible == 0, "62.1 F1: focus %u, channel %u, %u stock calls", f_focus, f_sel_ch, n_keys);
+            CHECK(drawn_is("Time") && drawn_is("Cur. off") && drawn_is("-") && any_drawn("Trg ") && y_of("Time") == 206, "62.1 F1: the four names are not on the line (y %d)",
+                  y_of("Time"));
+            n_keys = 0;
+            menu_pass(11, 30);                           /* and the arrows are OWON's, as before */
+            CHECK(n_keys == 1 && last_key == 11, "62.1 an arrow after F1: %u stock calls", n_keys);
+            menu_pass(3, 30);                            /* which cursor, with none on: nothing */
+            CHECK(f_focus == 3 && f_cur_sel == 0 && drawn_is("-"), "62.2 F3 with the cursors off: focus %u, cursor %u", f_focus, f_cur_sel);
+            menu_pass(2, 30);                            /* the type: CH1 voltage, and the arrows are the cursors' */
+            CHECK(f_cur_type == 0 && f_cur_mode == 0 && f_focus == 2 && drawn_is("Cur. CH1") && drawn_is("A"), "62.3 F2: type %u mode %u focus %u", f_cur_type, f_cur_mode, f_focus);
+            menu_pass(2, 30);
+            CHECK(f_cur_type == 1 && f_focus == 2 && drawn_is("Cur. CH2"), "62.3 F2 again: type %u", f_cur_type);
+            menu_pass(2, 30);
+            CHECK(f_cur_type == 2 && f_cur_mode == 1 && drawn_is("Cur. time"), "62.3 F2 a third time: type %u mode %u", f_cur_type, f_cur_mode);
+            menu_pass(3, 30);                            /* the names show and the cursors have the arrows: the next cursor */
+            CHECK(f_focus == 2 && f_cur_sel == 1 && drawn_is("B"), "62.4 F3: cursor %u", f_cur_sel);
+            menu_pass(3, 30);
+            CHECK(f_cur_sel == 2 && drawn_is("A+B"), "62.4 F3 again: cursor %u", f_cur_sel);
+            menu_pass(3, 30);
+            CHECK(f_cur_sel == 0 && drawn_is("A"), "62.4 F3 a third time: cursor %u", f_cur_sel);
+            menu_pass(1, 30);                            /* Time, then the cursors again: the same cursor, no step */
+            menu_pass(3, 30);
+            CHECK(f_focus == 2 && f_cur_sel == 0, "62.4 back to the cursors: focus %u, cursor %u", f_focus, f_cur_sel);
+            wait_ms(3300);                               /* the names are gone: F3 shows the cursor the arrows move, and steps only when pressed again */
+            CHECK(!any_drawn("Time") && !any_drawn("Cur."), "62.5 3.3 s later the names are still on the line");
+            f_cur_sel = 1;
+            menu_pass(3, 30);
+            CHECK(f_focus == 2 && f_cur_sel == 1 && drawn_is("B"), "62.5 F3 with the names gone: cursor %u", f_cur_sel);
+            menu_pass(3, 30);
+            CHECK(f_cur_sel == 2, "62.5 ... and again: cursor %u", f_cur_sel);
+            menu_pass(2, 30);                            /* the type once more: off, and the arrows go back to the time base */
+            CHECK(f_cur_type == 3 && f_cur_mode == 2 && f_focus == 3 && drawn_is("Cur. off") && drawn_is("-"), "62.6 F2 to off: type %u mode %u focus %u", f_cur_type,
+                  f_cur_mode, f_focus);
+            ch_on[0] = 0;                                /* a voltage cursor only for a channel that is on */
+            menu_pass(2, 30);
+            CHECK(f_cur_type == 1, "62.6 F2 with CH1 off: type %u", f_cur_type);
+            ch_on[0] = 1;
+            f_cur_type = 3;
+            f_cur_mode = 2;
+            f_trig[3] = 1;                               /* the sweep at Normal: F4 makes it Single and arms a capture (the stock setter) */
+            calls[0] = 0;
+            menu_pass(4, 30);
+            CHECK(f_trig[3] == 2 && drawn_is("Trg Single") && strstr(calls, "sweep(SING)"), "62.7 F4: sweep %u, calls '%s'", f_trig[3], calls);
+            calls[0] = 0;
+            menu_pass(4, 30);                            /* at Single: back to Auto */
+            CHECK(f_trig[3] == 0 && drawn_is("Trg Auto") && strstr(calls, "sweep(AUT)"), "62.7 F4 again: sweep %u, calls '%s'", f_trig[3], calls);
+            f_stopped = 0;
+            f_set_menus = 1;                             /* Menus = Stock: the soft keys are OWON's */
+            f_focus = 0;
+            menu_pass(1, 30);
+            CHECK(f_focus == 0 && !any_drawn("Time"), "62.8 Menus = Stock: F1 chose (focus %u)", f_focus);
+            f_set_menus = 0;
+            f_cur_sel = 0;
+            msg_off();
+            n_keys = n_soft_wake = 0;
+            f_menu_visible = 0;
+            calls[0] = 0;
+        }
         f_menu_cur = 6;                                  /* ... but the bar of a menu that has no list (Decode) wakes as before */
         menu_pass(1, 30);
         CHECK(n_keys == 1 && n_soft_wake == 1 && f_menu_visible == 1, "Decode menu hidden: F1 must wake it (%u calls)", n_keys);
@@ -7707,9 +7827,10 @@ int main(int argc, char **argv)
         CHECK(!f_confirm && !f_popup_on && f_menu_visible == 0 && f_menu_page[5] == 0 && !sm_shown(&S.menu), "Back at the confirmation: confirm %02X, popup %u, visible %u",
               f_confirm, f_popup_on, f_menu_visible);
         CALLS("page(0) ", "Back at the confirmation called '%s'", calls);
-        tap(3);                                          /* and F3 afterwards is nothing: no stock System bar wakes */
+        tap(3);                                          /* and F3 afterwards wakes no stock System bar: on the plain screen it is "which cursor" (step 62) */
         CHECK(!f_confirm && f_menu_visible == 0 && !n_soft_wake, "F3 after the cancel: confirm %02X, visible %u", f_confirm, f_menu_visible);
-        CALLS("", "F3 after the cancel called '%s'", calls);
+        CALLS("focus() status() ", "F3 after the cancel called '%s'", calls);
+        msg_off();
         svc_go(0);                                       /* an injected Back cancels too */
         calls[0] = 0;
         keyset(8);
@@ -7807,7 +7928,7 @@ int main(int argc, char **argv)
         CALLS("popup(1C,1) ", "Upgrade called '%s'", calls);
         n_sys_bar_frames = 0;
         sys_pass(30);
-        CHECK(drawn_is("Restart the machine to start the upgrade") && y_of("Restart") == 174 && !f_popup_on && !n_sys_bar_frames, "Upgrade: its message is not on the bottom line");
+        CHECK(drawn_is("Restart the machine to start the upgrade") && y_of("Restart") == YB && !f_popup_on && !n_sys_bar_frames, "Upgrade: its message is not on the bottom line");
         wait_ms(3000);                                   /* the arrow still held: one arming, and the stock firmware does not get the arrow */
         phys_key = 0;
         wait_ms(60);
@@ -8035,6 +8156,18 @@ int main(int argc, char **argv)
         f_tb_idx = 19;
         f_stopped = 0;
 
+        /* 27.0 (2026-12-14) where the bottom line is: on the channel bar, which stands at the screen's bottom on the plain
+         * scope screen and 32 rows higher over a soft-key bar. Until then the line was always at 174. */
+        f_mode = 0;
+        f_menu_visible = 0;
+        CHECK(y_last() == 206, "the bottom line on the plain scope screen: %d", y_last());
+        f_menu_cur = 6;
+        f_menu_visible = 1;
+        CHECK(y_last() == 174, "the bottom line over the Decode soft keys: %d", y_last());
+        f_menu_visible = 0;
+        f_mode = 2;
+        CHECK(y_last() == 174, "the bottom line in the multimeter: %d", y_last());
+        f_mode = 0;
         /* 27a. the arrows with no list open: the value popup of a step is on the bottom line in the
          * frame of that very pass, and the stock renderer never gets to draw it */
         f_focus = 1;
@@ -8043,10 +8176,10 @@ int main(int argc, char **argv)
         sys_pass(30);
         CHECK(ch_pos[0] == 1 && n_keys == 1 && !f_popup_on && !f_popup_ms && P.mode == 1 && P.id == 0x20, "up: position %d, stock popup %u (%u ms), ours %u/%02X", ch_pos[0],
               f_popup_on, (unsigned)f_popup_ms, P.mode, P.id);
-        CHECK(drawn_is("Vertical Position 0.04 div") && y_of("Vertical Position") == 174 && n_draws == 1 && drawn_col[0] == 1 && drawn_x[0] == 8 && !n_centre_drawn &&
+        CHECK(drawn_is("Vertical Position 0.04 div") && y_of("Vertical Position") == YB && n_draws == 1 && drawn_col[0] == 1 && drawn_x[0] == 8 && !n_centre_drawn &&
               n_frames_shown == 1, "up: '%s' at %d, %u frames with the stock popup", drawn[0], y_of("Vertical Position"), n_centre_drawn);
         n = frame(ys, &p0, &p1, &solid);                 /* the backing of our own status line: rows 173..186 */
-        CHECK(n == 1 && ys[0] == 174 && p0 == 173 && p1 == 186 && solid && fb_pixel(fb, 4, 180) == 2 && fb_pixel(fb, 315, 180) == 2 && fb_pixel(fb, 3, 180) == 0xE &&
+        CHECK(n == 1 && ys[0] == YB && p0 == (YB - 1) && p1 == (YB + 12) && solid && fb_pixel(fb, 4, YB + 6) == 2 && fb_pixel(fb, 315, YB + 6) == 2 && fb_pixel(fb, 3, YB + 6) == 0xE &&
               fb_pixel(fb, 316, 180) == 0xE && canaries_ok(), "the message line: %u lines, backing %d..%d", n, p0, p1);
         phys_key = 0;
         wait_ms(870);                                    /* a value popup stays 1 s */
@@ -8062,7 +8195,7 @@ int main(int argc, char **argv)
         for (unsigned i = 0; i < sizeof arrows / sizeof arrows[0]; i++) {
             f_focus = arrows[i].focus;
             tap(arrows[i].key);
-            CHECK(P.mode == 1 && P.id == arrows[i].id && !f_popup_on && drawn_is(arrows[i].text) && y_of(arrows[i].text) == 174 && n_draws == 1,
+            CHECK(P.mode == 1 && P.id == arrows[i].id && !f_popup_on && drawn_is(arrows[i].text) && y_of(arrows[i].text) == YB && n_draws == 1,
                   "focus %u, arrow %u: message %02X '%s'", arrows[i].focus, arrows[i].key, P.id, drawn[0]);
         }
         f_focus = 3;                                     /* what a stock routine says in place of the value: the same line */
@@ -8118,7 +8251,7 @@ int main(int argc, char **argv)
         decode_task(2);
         CHECK(!f_popup_on && !f_popup_ms && P.mode == 1 && P.id == 0x10, "a popup raised by a command: stock %u, ours %u/%02X", f_popup_on, P.mode, P.id);
         sys_pass(30);
-        CHECK(drawn_is("Operation is restricted in stop state") && y_of("Operation") == 174 && !n_centre_drawn && n_frames_shown == 1, "a command's popup: '%s'", drawn[0]);
+        CHECK(drawn_is("Operation is restricted in stop state") && y_of("Operation") == YB && !n_centre_drawn && n_frames_shown == 1, "a command's popup: '%s'", drawn[0]);
         wait_ms(2850);
         CHECK(P.mode == 1, "2.9 s: gone");
         wait_ms(240);
@@ -8132,7 +8265,7 @@ int main(int argc, char **argv)
         CHECK(n_centre_drawn == 1 && !n_centre_shown && n_frames_shown == 0 && !f_popup_on && !f_popup_ms && P.mode == 1 && P.id == 10 && n_redraws >= 1,
               "a popup drawn before we saw it: %u shown, stock %u, ours %u/%02X", n_centre_shown, f_popup_on, P.mode, P.id);
         display_pass();
-        CHECK(n_centre_drawn == 1 && n_frames_shown == 1 && drawn_is("Image saved") && y_of("Image saved") == 174, "the frame after it: %u shown, '%s'", n_frames_shown, drawn[0]);
+        CHECK(n_centre_drawn == 1 && n_frames_shown == 1 && drawn_is("Image saved") && y_of("Image saved") == YB, "the frame after it: %u shown, '%s'", n_frames_shown, drawn[0]);
         /* never more than three frames in a row are held back, whatever keeps raising popups */
         unsigned run = 0, worst = 0;
         n_frames = n_frames_shown = n_centre_shown = 0;
@@ -8168,7 +8301,10 @@ int main(int argc, char **argv)
             sys_pass(30);
             CHECK(P.mode == 1 && drawn_is("Sucess"), "before key %d: no message", enders[i]);
             tap(enders[i]);
-            CHECK(!P.mode && !any_drawn("Sucess") && !f_popup_on, "key %d: the message is still there", enders[i]);
+            /* (F1..F4 put their own four names on the line in its place, step 62) */
+            CHECK((enders[i] <= 4 ? P.mode && P.id == POP_QUICK_ID : !P.mode) && !any_drawn("Sucess") && !f_popup_on, "key %d: the message is still there",
+                  enders[i]);
+            msg_off();
         }
         f_stopped = 0;
         msg_off();
@@ -8184,7 +8320,7 @@ int main(int argc, char **argv)
             f_popup_set(msgs[i].id);
             decode_task(2);
             display_pass();
-            CHECK(!f_popup_on && P.mode == 1 && P.id == msgs[i].id && n_draws == 1 && drawn_is(msgs[i].text) && drawn_y[0] == 174 && 7 * strlen(msgs[i].text) <= 304,
+            CHECK(!f_popup_on && P.mode == 1 && P.id == msgs[i].id && n_draws == 1 && drawn_is(msgs[i].text) && drawn_y[0] == YB && 7 * strlen(msgs[i].text) <= 304,
                   "popup %02X: stock %u, ours %u, '%s'", msgs[i].id, f_popup_on, P.mode, drawn[0]);
         }
         static const char long_tb[] = "0123456789012345678901234567890123456789012345678901234567890123456789";
@@ -8221,16 +8357,16 @@ int main(int argc, char **argv)
         S.place = PLACE_BOTTOM;
         S.status = ST_NO_LEVELS;
         n = frame(ys, &p0, &p1, &solid);
-        CHECK(n == 1 && ys[0] == 174, "the status line alone: %u lines, first at %d", n, ys[0]);
+        CHECK(n == 1 && ys[0] == YB, "the status line alone: %u lines, first at %d", n, ys[0]);
         f_popup_set(0x25);
         decode_task(2);
         n = frame(ys, &p0, &p1, &solid);
-        CHECK(n == 2 && ys[0] == 160 && ys[1] == 174 && y_of("Sucess") == 160 && y_of("No signal") == 174 && p0 == 159 && p1 == 186 && solid,
+        CHECK(n == 2 && ys[0] == (YB - 14) && ys[1] == YB && y_of("Sucess") == (YB - 14) && y_of("No signal") == YB && p0 == (YB - 15) && p1 == (YB + 12) && solid,
               "a message over the status line: %u lines at %d %d, backing %d..%d", n, ys[0], ys[1], p0, p1);
         S.status = ST_HUNTING;
         S.hunt = HUNT_WAIT;
         n = frame(ys, &p0, &p1, &solid);
-        CHECK(n == 2 && y_of("Sucess") == 160 && y_of("Hunting") == 174, "a message over the hunt line: %u lines, %d", n, y_of("Sucess"));
+        CHECK(n == 2 && y_of("Sucess") == (YB - 14) && y_of("Hunting") == YB, "a message over the hunt line: %u lines, %d", n, y_of("Sucess"));
         S.hunt = HUNT_OFF;
         if (load("data/meas_ch1.bin", 0)) {              /* a result of several lines */
             int16_t keep = ch_pos[0];
@@ -8247,20 +8383,20 @@ int main(int argc, char **argv)
             P.mode = 2;
             P.id = 0x25;
             n = frame(ys, &p0, &p1, &solid);
-            CHECK(S.status == ST_OK && lines == 1 && n == lines + 1 && ys[0] == top - 14 && ys[1] == top && y_of("Sucess") == top - 14 && ys[n - 1] == 174 &&
-                  p0 == top - 15 && p1 == 186 && solid, "a message over a result of %u lines: %u lines, first at %d, block at %d", lines, n, ys[0], top);
+            CHECK(S.status == ST_OK && lines == 1 && n == lines + 1 && ys[0] == top - 14 && ys[1] == top && y_of("Sucess") == top - 14 && ys[n - 1] == YB &&
+                  p0 == top - 15 && p1 == YB + 12 && solid, "a message over a result of %u lines: %u lines, first at %d, block at %d", lines, n, ys[0], top);
             for (unsigned k = 1; k < n; k++)
                 CHECK(ys[k] == ys[k - 1] + 14, "line %u at %d after %d", k, ys[k], ys[k - 1]);
             S.view = VIEW_HEX;                           /* the hex view: its header, the message above it */
             n = frame(ys, &p0, &p1, &solid);
-            CHECK(p0 == 174 - 14 - 1 && p1 == 186 && solid && n_draws == 2, "a message over the hex view: backing %d..%d, %u texts", p0, p1, n_draws);
+            CHECK(p0 == YB - 14 - 1 && p1 == (YB + 12) && solid && n_draws == 2, "a message over the hex view: backing %d..%d, %u texts", p0, p1, n_draws);
             S.view = VIEW_AUTO;
             S.place = PLACE_TOP;                         /* the block at the top: the bottom line is free */
             n = frame(ys, &p0, &p1, &solid);
-            CHECK(n == lines + 1 && ys[0] == 20 && ys[n - 1] == 174 && y_of("Sucess") == 174 && ys[n - 2] < 160, "block at the top: %u lines, message at %d", n, y_of("Sucess"));
+            CHECK(n == lines + 1 && ys[0] == 20 && ys[n - 1] == YB && y_of("Sucess") == YB && ys[n - 2] < (YB - 14), "block at the top: %u lines, message at %d", n, y_of("Sucess"));
             S.warn = W_AC;                               /* ... unless its warning is there */
             n = frame(ys, &p0, &p1, &solid);
-            CHECK(n == lines + 2 && y_of("Channel is AC") == 174 && y_of("Sucess") == 160, "block at the top with a warning: message at %d, warning at %d", y_of("Sucess"),
+            CHECK(n == lines + 2 && y_of("Channel is AC") == YB && y_of("Sucess") == (YB - 14), "block at the top with a warning: message at %d, warning at %d", y_of("Sucess"),
                   y_of("Channel is AC"));
             S.place = PLACE_BOTTOM;                      /* at the bottom the warning is at the top edge */
             n = frame(ys, &p0, &p1, &solid);
@@ -8268,7 +8404,7 @@ int main(int argc, char **argv)
             S.warn = 0;
             S.place = PLACE_OFF;                         /* no result text at all */
             n = frame(ys, &p0, &p1, &solid);
-            CHECK(n == 1 && ys[0] == 174 && drawn_is("Sucess"), "Result text Off: %u lines, message at %d", n, ys[0]);
+            CHECK(n == 1 && ys[0] == YB && drawn_is("Sucess"), "Result text Off: %u lines, message at %d", n, ys[0]);
             S.place = PLACE_BOTTOM;
             f_mode = 2;                                  /* another mode: nothing */
             n = frame(ys, &p0, &p1, &solid);
@@ -8302,7 +8438,7 @@ int main(int argc, char **argv)
         tap(17);
         n_centre_drawn = 0;
         tap(17);                                         /* the Trigger key closes its list: "None / Trigger level" */
-        CHECK(!sm_shown(&S.menu) && !f_popup_on && P.mode == 1 && P.id == 0x19 && drawn_is("^v Trigger level") && y_of("^v") == 174 && !n_centre_drawn,
+        CHECK(!sm_shown(&S.menu) && !f_popup_on && P.mode == 1 && P.id == 0x19 && drawn_is("^v Trigger level") && y_of("^v") == YB && !n_centre_drawn,
               "the legend after the list: stock %u, ours %u/%02X, %u frames with the stock popup", f_popup_on, P.mode, P.id, n_centre_drawn);
         msg_off();
         f_menu_cur = 6;
@@ -8340,7 +8476,7 @@ int main(int argc, char **argv)
               "wave save: %u frames, %u shown, %u with the stock popup, %u of those shown; ours %u/%02X", n_frames, n_frames_shown, n_centre_drawn, n_centre_shown, P.mode, P.id);
         phys_key = 0;
         sys_pass(30);
-        CHECK(drawn_is("Sucess") && y_of("Sucess") == 174 && n_frames_shown == 3 && !n_centre_shown, "after the wave save: '%s'", drawn[0]);
+        CHECK(drawn_is("Sucess") && y_of("Sucess") == YB && n_frames_shown == 3 && !n_centre_shown, "after the wave save: '%s'", drawn[0]);
         msg_off();
         f_file_type = 1;
         f_image_name = 1;
@@ -15913,6 +16049,30 @@ static void section40(void)
         CHECK(S.menu.sel == 2 && n_keys == 0, "40.25b a tap seen only during a long pass: row %u, %u to OWON's handler", S.menu.sel, n_keys);
         tap(12);
         CHECK(S.menu.sel == 3, "40.25c a tap the key task saw too: one step (row %u)", S.menu.sel);
+        /* 40.25e (issue 7, 2026-12-14: "Each press of left/right ... advance[s] by two steps ... Need to press and HOLD each
+         * key if you want to just send a single event"): a press that goes down after this pass's key task has run and
+         * is let go during the next pass while its own handler still runs (a range switch takes long), before anything looks again. The sample at the first pass's end saw it down and
+         * marked it as not yet the key task's; the key task took it at the top of the next pass and stepped; the sample
+         * at that pass's end saw it up with the mark still set and kept it as a tap: a second step. A key that is down
+         * at a pass's end is the key task's at the top of the next: no mark. */
+        {
+            unsigned sel = S.menu.sel;
+            wait_ms(60);
+            f_key_raw = key_code[12];                    /* down in the middle of a pass: the pass's end sees it */
+            decode_task(2);
+            phys_key = 12;
+            mid_release = 1;                             /* the key task steps; the key is up before the pass ends */
+            sys_pass(30);
+            wait_ms(120);
+            CHECK(S.menu.sel == sel + 1 && n_keys == 0, "40.25e a press across two passes: %u steps (row %u -> %u), %u to OWON's handler", S.menu.sel - sel, sel,
+                  S.menu.sel, n_keys);
+            f_key_raw = key_code[12];                    /* and a tap wholly inside a long pass still counts, once */
+            key_sample();
+            f_key_raw = key_code[0];
+            key_sample();
+            wait_ms(90);
+            CHECK(S.menu.sel == sel + 2, "40.25e a tap inside a long pass after it: row %u (from %u)", S.menu.sel, sel);
+        }
         tap(8);
         CHECK(!sm_shown(&S.menu) && n_keys == 0, "40.25a Back: list %d, %u to OWON's handler", sm_shown(&S.menu), n_keys);
         f_mode = 2;                                      /* the multimeter samples its own keys (meter_keys_poll): not this */

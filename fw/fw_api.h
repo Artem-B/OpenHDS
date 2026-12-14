@@ -215,7 +215,9 @@ __attribute__((naked, noinline, unused)) static const char *fw_cursor_volt_text(
 /* wave file: popup 8, a frame, 1:/wave<n>.csv from the capture of channel src, popup 0x25, a frame
  * (FUN_080242C4(name index, src); the name is read from FW_WAVE_NAME again inside) */
 #define fw_wave_save      FW_FN(0x080242C4, void (*)(int, int))
-#define fw_image_save     FW_FN(0x0803C3B0, void (*)(int))       /* (n = 1..4): the screen to 1:/image<n>.bmp */
+/* the screen to the file `path` (FUN_080410A0). Not its stock wrapper FUN_0803C3B0(n): that one appends 16 bytes of
+ * its own stack, which nothing has set, to "1:/image<n>.bmp" before it calls this (a stock bug; scope_lists.c act_image) */
+#define fw_image_write    FW_FN(0x080410A0, void (*)(const char *))
 /* the display task (FUN_0801858C; 1 = with the flush, which is our overlay_flush). The stock
  * handlers of image save, wave save and Auto call it from the key task; here it is only called
  * from the main loop (sm_run_pending), never from inside the display task */

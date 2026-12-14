@@ -174,9 +174,10 @@ The current build is in [release/](../release/). What it does is in the [README]
 **Known and unexplained**
 
 - With Screen memory = Strips, Up and Down in the Details list of a decode result cost two screen redraws
-  (about 0.25 s each) on the real scope. Every other list and key costs one. Neither the emulator nor the
-  host test shows it: both count one redraw. Measure such things on the scope, with no USB traffic between
-  the key and the reading (a status query during a redraw changes the figures).
+  (about 0.25 s each) on the real scope in build 29028380 (2026-12-03), and the cause was never found. On build
+  30012092 (2026-12-14) the same measurement gives one row and one redraw (0.38 s) per key: it no longer shows.
+  Measure such things on the scope, with no USB traffic between the key and the reading (a status query during
+  a redraw changes the figures).
 - A frame now waits while a soft key is drawn pressed (`soft_key_shown_down` in `fw/strips.c`). In the
   emulator that saves a redraw per soft key; on the real scope no difference could be measured.
 
@@ -189,7 +190,7 @@ The current build is in [release/](../release/). What it does is in the [README]
 
 **Limits to plan around**
 
-- Flash: about 6.8 KB are free (build 29977833), most of it in the regions `FLASH5`, `FLASH11` and `FLASH16`;
+- Flash: about 6.0 KB are free (build 30018518), most of it in the regions `FLASH5`, `FLASH11` and `FLASH16`;
   the others are full to a few dozen bytes. `tools/build_patch.py` prints the figures for each region.
 - RAM: the state struct is full, and so is `RAM2` (3,008 of 3,016 bytes). New state needs room found first; the
   area strips free is there only while strips draw.

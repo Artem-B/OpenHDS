@@ -1126,8 +1126,13 @@ static struct {
  * and what the guarded actions report (2, 3, 5, 7), About (0x11), the popups of the other modes
  * and of the power key, and any id that is none. */
 #define POP_LEGEND 1
+#define POP_QUICK  2                              /* the four names of F1..F4 with no list open (quick_key): P.id = POP_QUICK_ID, no stock popup */
+#define POP_QUICK_ID 0x7Eu
+#define QUICK_MS 3000u                            /* how long they show (the longest a message on the line can last: P_MAX16) */
 static unsigned popup_kind(unsigned id)
 {
+    if (id == POP_QUICK_ID)
+        return POP_QUICK;
     /* (ids and string numbers as a05 has them: FW_POP gives this image's id, FW_STR its string; fw_port.h) */
 #define POP_(id, sid) [FW_POP(id)] = sid
     static const uint8_t str[FW_POP(0x27) + 1] = {
@@ -1203,6 +1208,71 @@ static char *line_put(char *p, const char *end, const char *s)   /* as much of s
     return p;
 }
 
+/* ---- F1..F4 with no list open (step 62; issues 8 and 9; the keys as the user chose them 2026-12-14) ----
+ * The soft keys did nothing on the plain scope screen, and the way to the time base or a cursor was a menu key, a list
+ * over the plot, and Back. Now:
+ *   F1  Time: the arrows change the time base and the horizontal position (the stock focus byte FW_FOCUS = 3; the
+ *       channels have the CH key for this, the trigger level the Trigger key).
+ *   F2  the cursor type, as the Measure list's Cursor row steps it: off, CH1 voltage, CH2 voltage, time. With cursors
+ *       on the arrows move them (FW_FOCUS = 2); switched off, the arrows go back to the time base.
+ *   F3  which cursor the arrows move: A, B, A+B. The first press gives the arrows to the cursors and shows which one;
+ *       pressed again while the names show, the next. Nothing while cursors are off.
+ *   F4  a single-shot trigger: the sweep becomes Single and one capture is armed (the Trigger list's Sweep row, the
+ *       `:TRIGger:SWEep` setter; Run/Stop arms the next one, as always in that sweep). Pressed with the sweep at
+ *       Single: back to Auto. The name is the sweep as it is.
+ * The four names show on the bottom edge line for QUICK_MS, with what the arrows act on marked (Time, or the cursor);
+ * an arrow's value then takes the line, as after any arrow. Not in XY mode (the stock firmware refuses cursors and the
+ * panel there). */
+static void quick_draw(uint8_t *fb, int y)
+{
+    static const char *const type[4] = {"Cur. CH1", "Cur. CH2", "Cur. time", "Cur. off"}, *const which[3] = {"A", "B", "A+B"},
+                      *const sweep[3] = {"Trg Auto", "Trg Normal", "Trg Single"};
+    unsigned f = FW_FOCUS, kind = cur_kind(), t = FW_CUR_TYPE, sel = FW_CUR_SEL, on = f == 3 ? 0u : f == 2 && kind != 2 ? 2u : 9u;
+    const char *name[4];
+    name[0] = "Time";
+    name[1] = type[kind == 2 || t > 3 ? 3u : t];
+    name[2] = kind == 2 ? "-" : which[sel < 3 ? sel : 0];
+    name[3] = sweep[FW_TRIG_SWEEP < 3 ? FW_TRIG_SWEEP : 0];
+    menu_fill(fb, 4, y - 1, 312, 14, 2);
+    for (unsigned k = 0; k < 4; k++) {
+        if (k == on)
+            menu_fill(fb, 4 + 78 * (int)k, y - 1, 77, 14, 1);
+        fw_draw_text(8 + 78 * (int)k, y, name[k], 0, k == on ? 2 : 1, 0, fb);
+    }
+}
+
+static void quick_key(int key, int showing)       /* showing: the four names were on the line when the key came */
+{
+    unsigned sel;
+    switch (key) {
+    case 1:
+        FW_FOCUS = 3;
+        break;
+    case 2:                                       /* (meas_change gives the arrows to the cursors when it switches them on) */
+        meas_change(M_CTYPE, 1);
+        if (cur_kind() == 2)
+            FW_FOCUS = 3;
+        break;
+    case 3:
+        if (cur_kind() == 2)
+            break;
+        sel = FW_CUR_SEL;
+        if (FW_FOCUS == 2 && showing)
+            FW_CUR_SEL = (uint8_t)(((sel < 3 ? sel : 0u) + 1u) % 3u);
+        FW_FOCUS = 2;
+        break;
+    default:
+        fw_set_sweep(FW_TRIG_SWEEP == 2 ? "AUT" : "SING");
+        break;
+    }
+    fw_redraw_focus();
+    fw_redraw_status();
+    P.id = POP_QUICK_ID;
+    P.mode = PM_TIMED;
+    P.until = (uint16_t)(now16() + QUICK_MS / 16u);
+    fw_redraw_wave();
+}
+
 /* The message, as one line: the stock string; for a value popup the name and the value, from the
  * stock text routines the rows of the lists use; the two lines of "Restart the machine / to start
  * the upgrade" joined. On the black backing of the status line of decode_ui.c (rows y - 1 .. y + 12,
@@ -1213,6 +1283,10 @@ static __attribute__((noinline)) void popup_draw(uint8_t *fb, int y)
     char line[48], *p = line;
     const char *end = line + sizeof line - 1, *v = 0;
     unsigned id = P.id, sid = popup_kind(id), i;
+    if (sid == POP_QUICK) {
+        quick_draw(fb, y);
+        return;
+    }
     if (sid == POP_LEGEND) {
         p = line_put(p, end, legend[id - 0x17u]);
     } else {
@@ -1301,10 +1375,20 @@ void sm_reset(void)
  * menu, the screen to the file, "Image saved", a frame. */
 static __attribute__((noinline)) void act_image(void)
 {
-    unsigned n = pick4(FW_IMAGE_NAME);
+    /* The name is made here and handed to the stock writer. The stock wrapper FUN_0803C3B0(n) makes "1:/image<n>.bmp"
+     * in a 16-byte buffer and then appends another 16-byte buffer of its stack that nothing has set (strcat). In the
+     * stock menu's call that buffer happens to start with a 0; reached from here it does not: the writer got
+     * "1:/image1.bmp\xD2+" (emulator, analysis/csv_bug/emu_image2.py), no file was written, and "Image saved"
+     * followed all the same. Found on the scope 2026-12-14: no image1.bmp after a save from the Save list. */
+    static const char name[] = "1:/image1.bmp";
+    char path[sizeof name];
+    for (unsigned i = 0; i < sizeof name; i++)
+        path[i] = name[i];
+    path[8] = (char)('1' + pick4(FW_IMAGE_NAME));
     fw_menu_showhide(0);
+    strip_force();                                /* with strips: this frame, without the list, really goes to the screen */
     fw_display(1);
-    fw_image_save((int)n + 1);
+    fw_image_write(path);
     fw_popup(FW_POP(10), 1);
     popup_after();                                /* (on the bottom line in the frame that follows) */
     fw_display(1);
@@ -1647,7 +1731,7 @@ static void svc_step(menu_state_t *st, int key)
 int sm_list_key(menu_state_t *st, int key)
 {
     unsigned id = (unsigned)sm_shown(st);
-    int soft = key >= 1 && key <= 4;
+    int soft = key >= 1 && key <= 4, quick;
     if (kp_where() == KP_SCOPE) {                 /* the pad over the MULTIMETER list (keypad.c): the arrows, Back and Save are its */
         if (id == SM_METER && FW_MODE == 0) {
             if (soft)
@@ -1679,6 +1763,7 @@ int sm_list_key(menu_state_t *st, int key)
             return 0;
         /* any key but an arrow or a chord: the message on the bottom line has been read (the
          * stock handlers of these keys start by taking the stock popup off, FUN_0802FCFC) */
+        quick = P.mode && P.id == POP_QUICK_ID;
         if (key < KEY_UP || (key > KEY_RIGHT && key < KEY_CHORD_H))
             popup_end();
         /* A stock confirmation waits (the key task then lets only Back and the confirming soft
@@ -1686,8 +1771,13 @@ int sm_list_key(menu_state_t *st, int key)
          * pressed while it is down (FUN_0802E830); a key that came over USB never is. */
         if (soft && (FW_CONFIRM & 1) && FW_KEY_HILITE(key - 1) != 1)
             return 1;
-        /* no list: F1..F4 must not wake the stock bar of a menu that has one (with Menus = Stock: System only) */
-        return soft && !FW_MENU_VISIBLE && (sm_on() ? FW_MENU_CUR <= 5 : FW_MENU_CUR == 5);
+        /* no list: F1..F4 must not wake the stock bar of a menu that has one (with Menus = Stock: System only). With
+         * the lists on, in scope mode, they choose what the arrows act on (quick_key). */
+        if (!(soft && !FW_MENU_VISIBLE && (sm_on() ? FW_MENU_CUR <= 5 : FW_MENU_CUR == 5)))
+            return 0;
+        if (sm_on() && FW_MODE == 0 && !FW_XY && !(FW_CONFIRM & 1))
+            quick_key(key, quick);
+        return 1;
     }
     if (soft) {                                   /* no function while a list is open; an armed row is armed no longer */
         if (id == SM_SERVICE && SM_NOTE(st)) {

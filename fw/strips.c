@@ -263,6 +263,18 @@ void strip_stepped(void)
         HEAD->n_step = HEAD->n_frames;
 }
 
+/* The next display pass sends a frame whatever came before it: no waiting for keys that may follow (STRIP_KEY_MS), for
+ * the gap after the last frame, or for a picture that hashes like the last one. For the image save (scope_lists.c
+ * act_image): the stock writer reads the picture back from the FPGA, and the frame without the list that the save draws
+ * first was held back as a key had just come - the saved picture showed the Save list (seen on the scope 2026-12-14). */
+void strip_force(void)
+{
+    head_t *h = HEAD;
+    if (!strip_on() || !strip_head_ok())
+        return;
+    h->t_shown = FW_MS - STRIP_BEAT_MS;           /* (a beat is due: strip_step's gates are open) */
+}
+
 int strip_unseen(void)
 {
     head_t *h = HEAD;

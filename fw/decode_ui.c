@@ -86,7 +86,9 @@
 #define COLOUR0  1                 /* white, as the menu labels */
 #define X0       8
 #define Y_TOP    20                /* Result text = Top: the first line, just below the status bar */
-#define Y_LAST   174               /* Result text = Bottom: the last line, its 14 rows end just above the channel bar (y ~190) */
+#define Y_LAST   y_last()          /* Result text = Bottom: the last line, its 14 rows end just above the channel bar */
+#define Y_LAST_BAR   174           /* ... with a soft-key bar on screen: the channel bar is at y ~190 */
+#define Y_LAST_PLAIN 206           /* ... with none: the channel bar is 32 rows lower, at the screen's bottom */
 #define DX       25
 #define DY       14
 #define PANEL    0x22              /* two pixels of colour index 2 (black): backing behind the text */
@@ -1594,9 +1596,15 @@ static __attribute__((noinline)) void key_turn(void)
 #endif
     int k = strip_key_next();
     ks_on = (uint8_t)(S.magic == MAGIC && FW_MODE == 0 && !strip_on());
-    if (ks_on)
+    if (ks_on) {
         key_sample();
-    else
+        /* The pass ends here and the key task is next: a key that is down now is its to take, so its release is no tap.
+         * Without this a press that went down after this pass's key task had run and was let go in the next pass, before
+         * this point, counted twice - once by the key task, once as a tap (issue 7, 2026-12-14: two steps for one press
+         * of an arrow unless it was held; with Screen memory = Full, in the lists and on the scope screen. Shown in the
+         * emulator: analysis/csv_bug/emu_keys7b.py). strips.c kb_poll does the same at its pass end. */
+        ks_kb &= (uint8_t)~0x80u;
+    } else
         ks_kb = ks_tap = 0;                       /* (the multimeter and strips sample their own keys) */
     if (!k && ks_tap && !FW_KEY_REMOTE) {         /* a list key tapped inside the last long pass */
         k = ks_tap;
@@ -1793,6 +1801,16 @@ static void hunt_line(char *line)
     if (S.logging)
         p = put_str(p, !FW_USB_HID ? "  USB drive on!" : S.log_err ? "  file error" : "  DECODE.TXT");
     *p = 0;
+}
+
+/* Where the bottom block's last line goes. The channel bar stands on the soft-key bar when one is on screen (a stock
+ * menu's, the Decode menu's, a plot screen's keys) and at the screen's bottom when none is: 32 rows lower. Until
+ * 2026-12-14 the line was always where the first case wants it, so on the plain scope screen - and beside an open
+ * list - it hung over the plot's last division (seen by the user on the scope with the names of F1..F4). In the
+ * multimeter and the generator a bar is always there. */
+static int y_last(void)
+{
+    return FW_MODE == 0 && FW_MENU_VISIBLE != 1 && !plot_on() ? Y_LAST_PLAIN : Y_LAST_BAR;
 }
 
 /* y of the first of `lines` lines of the result block. With Result text = Top the block hangs from
@@ -4183,6 +4201,7 @@ int scpi_decode(const char *arg)
 #define USB_WAIT_SPINS 4000000u                   /* the same bound if the tick stood still: about 0.5 s */
 #define USB_TOTAL_MS   2000u                      /* up to 16000 bytes; longer transfers bytes / 8 ms, */
 #define USB_TOTAL_MAX  4000u                      /* at most this (65536 bytes take 0.17 s at 380 kB/s) */
+#define SNAP_TOTAL_MS  10000u                     /* `:SNAP?`: 5.5 s on the scope (the FPGA's read-back paces it), under the watchdog's 12.8 s */
 
 struct usb_sink {
     uint8_t  b[64];
@@ -4428,11 +4447,11 @@ static __attribute__((noinline)) void snap_fb(struct usb_sink *u)
             unsigned v = pal[h ? b & 15u : b >> 4];
             u->b[u->k++] = (uint8_t)v;
             u->b[u->k++] = (uint8_t)(v >> 8);
-            if (u->k == sizeof u->b) {
-                fw_usb_send(u->b, sizeof u->b);
-                u->k = 0;
-            }
+            if (u->k == sizeof u->b)
+                sink_send(u);
         }
+        if (u->dead)                              /* (the host reads no more: scpi_snap) */
+            return;
     }
 }
 
@@ -4441,31 +4460,39 @@ int scpi_snap(const char *arg)
     (void)arg;
     if (FW_SCPI_QUERY != 1 || !FW_SCPI_SRC_USB)
         return 0;
+    /* The picture goes out as `:MEMory?` sends its samples (usb_arm / usb_taken): a packet the host has not taken after
+     * USB_WAIT_MS ends the sending. Until 2026-12-14 it went through the stock send, which waits about 92 ms for every
+     * packet and goes on: a host that asked and then read no more (a program that ended, a read that timed out) held
+     * this pass for 2400 x 92 ms, and the watchdog (12.8 s) switched the scope off. Found on the scope that way. */
     struct usb_sink u;
-    u.k = 0;
     send_len(320u * 240u * 2u);
+    u.k = u.dead = 0;
+    u.total_ms = SNAP_TOTAL_MS;
+    u.t0 = FW_MS;
     if (FW_MODE == MODE_DMM && !(ui_probe() & 1u)) {
         snap_fb(&u);
+        if (!u.dead)
+            usb_taken();
         return 0;
     }
     fw_fpga_write(0xA5, 1);                       /* screen readback on, as FUN_080410A0 */
     fw_delay_ms(100);
-    for (unsigned c = 0; c < 40; c++) {           /* 40 chunks of 1920 pixels (6 lines) */
+    for (unsigned c = 0; c < 40 && !u.dead; c++) {   /* 40 chunks of 1920 pixels (6 lines) */
         fw_fpga_write32(0xA1, c * 1920u);
         fw_fpga_write(0xA0, 1);
         fw_delay_ms(SNAP_BLOCK_MS);
         for (unsigned t = 0; t < 200000 && !fw_fpga_read(0xA4); t++)
             ;
-        for (unsigned i = 0; i < 1920; i++) {
+        for (unsigned i = 0; i < 1920 && !u.dead; i++) {
             unsigned v = (uint16_t)fw_fpga_read(0xA3);
             u.b[u.k++] = (uint8_t)v;
             u.b[u.k++] = (uint8_t)(v >> 8);
-            if (u.k == sizeof u.b) {
-                fw_usb_send(u.b, sizeof u.b);
-                u.k = 0;
-            }
+            if (u.k == sizeof u.b)
+                sink_send(&u);
         }
     }
+    if (!u.dead)
+        usb_taken();                              /* the last packet: gone before anything else is sent */
     fw_fpga_write(0xA5, 0);
     fw_redraw_wave();
     return 0;

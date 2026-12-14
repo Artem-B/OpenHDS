@@ -32,6 +32,7 @@ int      strip_key_next(void);
  * the last one is not on the screen yet (no frame sent since, and something new to send) */
 void     strip_stepped(void);
 int      strip_unseen(void);
+void strip_force(void);                          /* the next display pass sends a frame at once (the image save) */
 /* 1 = strips draw the screen right now: the framebuffer behind its first 9600 bytes is not the
  * stock firmware's (wave_csv.c asks before a wave file is written) */
 int      strip_on(void);
