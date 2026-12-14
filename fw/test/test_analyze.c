@@ -120,7 +120,15 @@ static uint8_t gen_wave;
 static int32_t gen_ampl = 1000;
 static uint32_t gen_on;
 static char gen_outs[64];
-static int fake_gen_out(const char *s) { gen_on = s[1] == 'N'; strcat(gen_outs, s); strcat(gen_outs, " "); return 3; }
+static int fake_gen_out(const char *s)                    /* the log holds the first calls only: the tests that read it empty it first */
+{
+    gen_on = s[1] == 'N';
+    if (strlen(gen_outs) + strlen(s) + 2 <= sizeof gen_outs) {
+        strcat(gen_outs, s);
+        strcat(gen_outs, " ");
+    }
+    return 3;
+}
 static void fake_gen_clamp(void) { if (gen_ampl > 5000) gen_ampl = 5000; if (gen_ampl < 20) gen_ampl = 20; }
 #define FW_GEN_WAVE        (gen_wave)
 #define FW_GEN_AMPL        (gen_ampl)
