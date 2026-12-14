@@ -366,7 +366,9 @@ class DecodeWords(unittest.TestCase):
         self.assertIn("gen_signal(c == 'd' ? GEN_DMX : c == 'r' ? GEN_RDM : c == 'i' ? GEN_INV : GEN_OFF);", text)
         self.assertIn("if (c == 'b') { /* BOTH: for :MEMory? only, S.ch stays */ S.mem_both = 1;", text)
         # STOP is still STOP; SENsor (three letters) comes first (the multimeter's sensors, no word of the app's yet)
-        self.assertIn("if (word3(arg, \"sen\")) { sen_command(word2(arg)); break; } stop_or_clear(); break;", text)
+        # (the 1 MB board's V6 build has no sensors: there the word is taken and nothing is done)
+        self.assertIn("if (word3(arg, \"sen\")) { #ifndef FW_TARGET_C06 /* (c06: no sensors: taken, and nothing done) */ "
+                      "sen_command(word2(arg)); #endif break; } stop_or_clear(); break;", text)
         for line in (":DECode COLour <n> <hhhh>", ":DECode THEme <n>", ":DECode KEY <n>", ":DECode GEN DMX|RDM|INV|OFF",
                      ":DECode RUN|HUNT|STOP", ":MEMory BOTH", ":MEMory? W <start> <count>"):
             self.assertIn(" * " + line + " ", text)
