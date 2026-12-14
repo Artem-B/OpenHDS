@@ -28,19 +28,43 @@ screen, XY is OWON's XY mode, and FFT and Bode are plot screens of OpenHDS with 
 
 ### Without a list: F1 to F4
 
-On the plain scope screen **F1** to **F4** are quick keys (from build 30018518 on; before, they did nothing there):
+On the plain scope screen **F1** to **F4** are quick keys (from build 30018518 on; before, they did nothing there).
+What they do depends on whether cursors are on.
+
+**Cursors off:**
 
 | Key | What it does |
 |---|---|
 | F1 Time | The arrows change the time base (up / down) and the horizontal position (left / right) |
-| F2 Cursor | Steps the cursor type: off, CH1 voltage, CH2 voltage, time. With cursors on, the arrows move them |
-| F3 A / B | Which cursor the arrows move. The first press shows it; pressed again within three seconds it steps to the next of A, B and A+B (both together) |
+| F2 Cursor | Switches the cursors on (CH1 voltage). The cursor bar appears, and the keys become the ones below |
+| F3 | Nothing |
 | F4 Single | A single-shot trigger: the sweep becomes Single and the scope waits for one capture. Run/Stop arms the next one. F4 again puts the sweep back to Auto |
 
-The four names show on the bottom edge of the plot for three seconds: `Time`, the cursor type, the active cursor
-and the trigger sweep, with the one the arrows act on marked. An arrow press then shows the new value on the same line.
+The four names show on the bottom edge of the plot for three seconds, with the one the arrows act on marked. An
+arrow press then shows the new value on the same line.
 
-![F1 to F4 on the scope screen: time cursors on, cursor A has the arrows](img/scope_quick_keys.png)
+![F1 to F4 on the scope screen with cursors off](img/scope_quick_keys.png)
+
+**Cursors on: the cursor bar** (from build 30054796 on). While cursors are on, the bottom edge of the plot shows the
+cursor type and the three readings: cursor A, cursor B and `d`, the difference between them. Each part sits above
+the key that belongs to it, and the bar stays as long as the cursors are on:
+
+| Key | Above it | What it does |
+|---|---|---|
+| F1 | `Cur CH1`, `Cur CH2` or `Cur Time` | Steps the cursor type: CH1 voltage, CH2 voltage, time, off. A voltage type only for a channel that is on |
+| F2 | `A:` and its reading | The arrows move cursor A |
+| F3 | `B:` and its reading | The arrows move cursor B |
+| F4 | `d:` and the difference | The arrows move both cursors together |
+
+The part the arrows act on is marked. Up / down move a voltage cursor, left / right a time cursor.
+
+![The cursor bar: time cursors, cursor B has the arrows](img/scope_cursor_bar.png)
+
+- A message on the same line (a new value after an arrow press in another setting, "Image saved") covers the bar
+  while it shows.
+- With cursors on, F1 and F4 are no longer Time and Single. Press **Hori** and close the list for the time base, or
+  use the Sweep row at the top of the Trigger list.
+- Stepping the type to off with F1 takes the bar away and shows the four names of "cursors off" for three seconds.
 
 For a channel's volts per division and position, press **CH** and close the list again (CH or Back): the arrows
 then act on that channel. Hori and Trigger work the same way for the time base and the trigger level. Not in XY mode.

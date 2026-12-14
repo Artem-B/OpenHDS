@@ -287,11 +287,11 @@ static int sm_divisions(char *out, int counts)
 /* ---- Trigger (stock menu 0: Source, Coupling, Type on page 1; Slope, Trigger center, Force on
  * page 2; the sweep sub-page; the level on the arrows) --------------------------------------- */
 
-enum { T_LEVEL, T_HALF, T_SOURCE, T_SLOPE, T_SWEEP, T_COUPLING, T_FORCE, T_ROWS };
+enum { T_SWEEP, T_LEVEL, T_HALF, T_SOURCE, T_SLOPE, T_COUPLING, T_FORCE, T_ROWS };   /* Sweep first since step 64 (issue 8): the row changed most often */
 
 static const char *trig_label(unsigned row)
 {
-    static const char *const n[T_ROWS] = {"Level", "Set level to 50 %", "Source", "Slope", "Sweep", "Coupling", "Force trigger"};
+    static const char *const n[T_ROWS] = {"Sweep", "Level", "Set level to 50 %", "Source", "Slope", "Coupling", "Force trigger"};
     return row < T_ROWS ? n[row] : "";
 }
 
@@ -1255,7 +1255,39 @@ static char *line_put(char *p, const char *end, const char *s)   /* as much of s
  *       Single: back to Auto. The name is the sweep as it is.
  * The four names show on the bottom edge line for QUICK_MS, with what the arrows act on marked (Time, or the cursor);
  * an arrow's value then takes the line, as after any arrow. Not in XY mode (the stock firmware refuses cursors and the
- * panel there). */
+ * panel there).
+ *
+ * Step 64 (issue 8, the answer to step 62: "a big reason for using cursors is seeing the actual voltage/time values";
+ * the keys as the user chose them 2026-12-14, mockup A): while cursors are on, the line holds the cursor bar instead
+ * (cbar_draw): the type and the three readings A, B and their difference, each above the key that belongs to it, and
+ * it stays. The keys are then the bar's:
+ *   F1  the cursor type, stepped (CH1, CH2, time, off). At off the four names above show for QUICK_MS, as before.
+ *   F2 / F3 / F4  the arrows move cursor A / cursor B / both; the one they move is marked on the bar.
+ * With cursors off the keys are step 62's, but for F3, which has nothing to choose and does nothing. A message on the
+ * line (an arrow's value, a stock message) covers the bar while it lasts. */
+static int cbar_on(void)
+{
+    return FW_MODE == 0 && !FW_XY && cur_kind() != 2;
+}
+
+static __attribute__((noinline)) void cbar_draw(uint8_t *fb, int y)
+{
+    static const char tag[3] = {'A', 'B', 'd'};
+    unsigned k = cur_kind(), on = FW_FOCUS == 2 && FW_CUR_SEL < 3 ? FW_CUR_SEL + 1u : 9u;
+    char cell[14];
+    menu_fill(fb, 4, y - 1, 312, 14, 2);
+    fw_draw_text(8, y, k ? "Cur Time" : (FW_CUR_CH & 1) ? "Cur CH2" : "Cur CH1", 0, 1, 0, fb);
+    for (unsigned i = 0; i < 3; i++) {
+        const char *v = k ? fw_cursor_time_text(FW_CUR_TIME(i)) : fw_cursor_volt_text(FW_CUR_VOLT(i), FW_CUR_CH & 1);
+        cell[0] = tag[i];
+        cell[1] = ':';
+        *line_put(cell + 2, cell + sizeof cell - 1, v) = 0;
+        if (i + 1 == on)
+            menu_fill(fb, 82 + 78 * (int)i, y - 1, 77, 14, 1);
+        fw_draw_text(84 + 78 * (int)i, y, cell, 0, i + 1 == on ? 2 : 1, 0, fb);
+    }
+}
+
 static void quick_draw(uint8_t *fb, int y)
 {
     static const char *const type[4] = {"Cur. CH1", "Cur. CH2", "Cur. time", "Cur. off"}, *const which[3] = {"A", "B", "A+B"},
@@ -1274,36 +1306,36 @@ static void quick_draw(uint8_t *fb, int y)
     }
 }
 
-static void quick_key(int key, int showing)       /* showing: the four names were on the line when the key came */
+static void quick_key(int key)
 {
-    unsigned sel;
-    switch (key) {
-    case 1:
-        FW_FOCUS = 3;
-        break;
-    case 2:                                       /* (meas_change gives the arrows to the cursors when it switches them on) */
+    int cursors = cbar_on();                      /* the bar is up: the keys are its four parts */
+    if (key == (cursors ? 1 : 2)) {               /* the cursor type (meas_change gives the arrows to the cursors when it switches them on) */
         meas_change(M_CTYPE, 1);
         if (cur_kind() == 2)
             FW_FOCUS = 3;
-        break;
-    case 3:
-        if (cur_kind() == 2)
-            break;
-        sel = FW_CUR_SEL;
-        if (FW_FOCUS == 2 && showing)
-            FW_CUR_SEL = (uint8_t)(((sel < 3 ? sel : 0u) + 1u) % 3u);
-        cursor_key0();                            /* (V11 and V6 only: see cursor_key0) */
+        else if (cursors) {
+            cursor_key0();                        /* (V11 and V6 only: see cursor_key0) */
+            FW_FOCUS = 2;
+        }
+    } else if (cursors) {                         /* F2 / F3 / F4: cursor A, cursor B, both */
+        FW_CUR_SEL = (uint8_t)(key - 2);
+        cursor_key0();
         FW_FOCUS = 2;
-        break;
-    default:
+    } else if (key == 1) {
+        FW_FOCUS = 3;
+    } else if (key == 4) {
         fw_set_sweep(FW_TRIG_SWEEP == 2 ? "AUT" : "SING");
-        break;
     }
     fw_redraw_focus();
     fw_redraw_status();
-    P.id = POP_QUICK_ID;
-    P.mode = PM_TIMED;
-    P.until = (uint16_t)(now16() + QUICK_MS / 16u);
+    if (cbar_on()) {                              /* the bar says it all, and stays */
+        if (P.mode && P.id == POP_QUICK_ID)
+            P.mode = PM_NONE;
+    } else {
+        P.id = POP_QUICK_ID;
+        P.mode = PM_TIMED;
+        P.until = (uint16_t)(now16() + QUICK_MS / 16u);
+    }
     fw_redraw_wave();
 }
 
@@ -1379,6 +1411,8 @@ int sm_frame(const menu_state_t *st, uint8_t *fb, int y)
     P.skips = 0;
     if (on && P.mode && P.mode <= PM_KEY && popup_kind(P.id))
         popup_draw(fb, y);
+    else if (on && cbar_on())
+        cbar_draw(fb, y);
     return 0;
 }
 
@@ -1393,8 +1427,12 @@ void sm_take(const menu_state_t *st)
 
 void sm_line(const menu_state_t *st, uint8_t *fb, int y)
 {
-    if (popup_on(st) && P.mode && P.mode <= PM_KEY && popup_kind(P.id))
+    if (!popup_on(st))
+        return;
+    if (P.mode && P.mode <= PM_KEY && popup_kind(P.id))
         popup_draw(fb, y);
+    else if (cbar_on())
+        cbar_draw(fb, y);
 }
 
 void sm_reset(void)
@@ -1767,7 +1805,7 @@ static void svc_step(menu_state_t *st, int key)
 int sm_list_key(menu_state_t *st, int key)
 {
     unsigned id = (unsigned)sm_shown(st);
-    int soft = key >= 1 && key <= 4, quick;
+    int soft = key >= 1 && key <= 4;
     if (kp_where() == KP_SCOPE) {                 /* the pad over the MULTIMETER list (keypad.c): the arrows, Back and Save are its */
         if (id == SM_METER && FW_MODE == 0) {
             if (soft)
@@ -1799,7 +1837,6 @@ int sm_list_key(menu_state_t *st, int key)
             return 0;
         /* any key but an arrow or a chord: the message on the bottom line has been read (the
          * stock handlers of these keys start by taking the stock popup off, FUN_0802FCFC) */
-        quick = P.mode && P.id == POP_QUICK_ID;
         if (key < KEY_UP || (key > KEY_RIGHT && key < KEY_CHORD_H))
             popup_end();
         /* A stock confirmation waits (the key task then lets only Back and the confirming soft
@@ -1812,7 +1849,7 @@ int sm_list_key(menu_state_t *st, int key)
         if (!(soft && !FW_MENU_VISIBLE && (sm_on() ? FW_MENU_CUR <= 5 : FW_MENU_CUR == 5)))
             return 0;
         if (sm_on() && FW_MODE == 0 && !FW_XY && !(FW_CONFIRM & 1))
-            quick_key(key, quick);
+            quick_key(key);
         return 1;
     }
     if (soft) {                                   /* no function while a list is open; an armed row is armed no longer */

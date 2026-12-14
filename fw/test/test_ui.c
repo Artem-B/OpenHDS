@@ -4968,7 +4968,7 @@ int main(int argc, char **argv)
         menu_pass(8, 30);
 
         /* 24b. the rows: every label, and the values in representative states */
-        static const char *const t_lab[] = {"Level", "Set level to 50 %", "Source", "Slope", "Sweep", "Coupling", "Force trigger"};
+        static const char *const t_lab[] = {"Sweep", "Level", "Set level to 50 %", "Source", "Slope", "Coupling", "Force trigger"};
         static const char *const c_lab[] = {"V/div", "Position", "Position to 0", "Coupling", "Probe unit", "Probe ratio", "User ratio",
                                             "User digit", "Bandwidth limit", "Channel"};
         static const char *const h_lab[] = {"Timebase", "Position", "Position to centre", "Acquire", "Memory depth", "XY / FFT / Bode",
@@ -4993,22 +4993,22 @@ int main(int argc, char **argv)
         f_level[0][0] = 30;
         f_level[1][1] = -5;
         f_stopped = 0;
-        CHECK(!strcmp(lv(t, 0), "1200mV") && !strcmp(lv(t, 1), ">") && !strcmp(lv(t, 2), "CH1") && !strcmp(lv(t, 3), "Rising") &&
-              !strcmp(lv(t, 4), "Auto") && !strcmp(lv(t, 5), "DC"), "Trigger values: %s", lv(t, 0));
+        CHECK(!strcmp(lv(t, 1), "1200mV") && !strcmp(lv(t, 2), ">") && !strcmp(lv(t, 3), "CH1") && !strcmp(lv(t, 4), "Rising") &&
+              !strcmp(lv(t, 0), "Auto") && !strcmp(lv(t, 5), "DC"), "Trigger values: %s", lv(t, 1));
         CHECK(!strcmp(lv(t, 6), ">"), "Force while running reads '%s'", lv(t, 6));
         f_trig[0] = f_trig[1] = f_trig[2] = 1;
         f_trig[3] = 2;
-        CHECK(!strcmp(lv(t, 0), "-200mV"), "Level for CH2 / AC reads %s", lv(t, 0));
-        CHECK(!strcmp(lv(t, 2), "CH2"), "Source reads %s", lv(t, 2));
-        CHECK(!strcmp(lv(t, 3), "Falling"), "Slope reads %s", lv(t, 3));
-        CHECK(!strcmp(lv(t, 4), "Single"), "Sweep reads %s", lv(t, 4));
+        CHECK(!strcmp(lv(t, 1), "-200mV"), "Level for CH2 / AC reads %s", lv(t, 1));
+        CHECK(!strcmp(lv(t, 3), "CH2"), "Source reads %s", lv(t, 3));
+        CHECK(!strcmp(lv(t, 4), "Falling"), "Slope reads %s", lv(t, 4));
+        CHECK(!strcmp(lv(t, 0), "Single"), "Sweep reads %s", lv(t, 0));
         CHECK(!strcmp(lv(t, 5), "AC"), "Coupling reads %s", lv(t, 5));
         f_trig[3] = 1;
-        CHECK(!strcmp(lv(t, 4), "Normal"), "Sweep 1 reads %s", lv(t, 4));
+        CHECK(!strcmp(lv(t, 0), "Normal"), "Sweep 1 reads %s", lv(t, 0));
         f_trig[3] = 4;                                   /* a byte that is no sweep: no read past the names */
-        CHECK(!strcmp(lv(t, 4), "Auto"), "Sweep 4 reads %s", lv(t, 4));
+        CHECK(!strcmp(lv(t, 0), "Auto"), "Sweep 4 reads %s", lv(t, 0));
         f_stopped = 1;                                   /* Force does nothing while stopped: greyed */
-        CHECK(!strcmp(lv(t, 6), "~>") && !strcmp(lv(t, 0), "-200mV") && !strcmp(lv(t, 1), ">"), "stopped: Force '%s', Level '%s'", lv(t, 6), lv(t, 0));
+        CHECK(!strcmp(lv(t, 6), "~>") && !strcmp(lv(t, 1), "-200mV") && !strcmp(lv(t, 2), ">"), "stopped: Force '%s', Level '%s'", lv(t, 6), lv(t, 1));
         f_stopped = 0;
         memset(f_trig, 0, sizeof f_trig);
 
@@ -5157,49 +5157,49 @@ int main(int argc, char **argv)
         menus_reset();
         f_level[0][0] = 10;                              /* Trigger */
         f_popup_set(0x15);
-        t->change(0, 1);
+        t->change(1, 1);
         CHECK(f_level[0][0] == 11 && !f_popup_on, "Level right: %d, popup %u", (int)f_level[0][0], f_popup_on);
         CALLS("trig_level(1) ", "Level right called '%s'", calls);
-        t->change(0, -1);
-        t->change(0, -1);
+        t->change(1, -1);
+        t->change(1, -1);
         CHECK(f_level[0][0] == 9 && !f_popup_on, "Level left twice: %d", (int)f_level[0][0]);
         CALLS("trig_level(-1) trig_level(-1) ", "Level left called '%s'", calls);
         f_level[0][0] = 100;                             /* the stock routine holds its own limit */
-        t->change(0, 1);
+        t->change(1, 1);
         CHECK(f_level[0][0] == 100, "Level at the limit: %d", (int)f_level[0][0]);
         f_level[0][0] = 10;
         calls[0] = 0;
-        t->change(1, -1);
+        t->change(2, -1);
         CALLS("", "50 %% on the left arrow called '%s'", calls);
-        t->change(1, 1);
+        t->change(2, 1);
         CHECK(f_level[0][0] == 7, "50 %%: level %d", (int)f_level[0][0]);
         CALLS("trig_centre() ", "50 %% called '%s'", calls);
-        t->change(2, 1);
+        t->change(3, 1);
         CHECK(f_trig[0] == 1, "Source right: %u", f_trig[0]);
         CALLS("trig_apply() trig_redraw(1) ", "Source called '%s'", calls);
-        t->change(2, -1);
+        t->change(3, -1);
         CHECK(f_trig[0] == 0, "Source left: %u", f_trig[0]);
         CALLS("trig_apply() trig_redraw(1) ", "Source back called '%s'", calls);
         f_trig[0] = 1;
-        t->change(3, 1);
+        t->change(4, 1);
         CHECK(f_trig[2] == 1, "Slope right: %u", f_trig[2]);
         CALLS("trig_thresh(1) trig_apply() ", "Slope called '%s' (the threshold pair of the source, then the trigger word)", calls);
-        t->change(3, 1);
+        t->change(4, 1);
         CHECK(f_trig[2] == 0, "Slope again: %u", f_trig[2]);
         calls[0] = 0;
-        t->change(4, 1);
+        t->change(0, 1);
         CHECK(f_trig[3] == 1, "Sweep right: %u", f_trig[3]);
         CALLS("sweep(NORM) ", "Sweep Auto -> Normal called '%s'", calls);
-        t->change(4, 1);
+        t->change(0, 1);
         CALLS("sweep(SING) ", "Sweep Normal -> Single called '%s'", calls);
-        t->change(4, 1);
+        t->change(0, 1);
         CHECK(f_trig[3] == 0, "Sweep wraps: %u", f_trig[3]);
         CALLS("sweep(AUT) ", "Sweep Single -> Auto called '%s'", calls);
-        t->change(4, -1);
+        t->change(0, -1);
         CHECK(f_trig[3] == 2, "Sweep left from Auto: %u", f_trig[3]);
         CALLS("sweep(SING) ", "Sweep Auto -> Single called '%s'", calls);
         f_trig[3] = 7;                                   /* a byte that is no sweep: the step is still one of the three */
-        t->change(4, 1);
+        t->change(0, 1);
         CHECK(f_trig[3] <= 2, "Sweep from a bad byte: %u", f_trig[3]);
         f_trig[3] = 0;
         calls[0] = 0;
@@ -5451,17 +5451,18 @@ int main(int argc, char **argv)
         f_key_latch = 0;                                 /* injected arrows: one step each */
         menu_pass(12, 30);
         menu_pass(12, 30);
-        CHECK(S.menu.sel == 2 && n_keys == 0 && sm_shown(&S.menu) == SM_TRIGGER, "down twice: sel %u, %u stock calls", S.menu.sel, n_keys);
+        menu_pass(12, 30);                               /* (Sweep, Level, 50 %, Source: Sweep is the first row since step 64) */
+        CHECK(S.menu.sel == 3 && n_keys == 0 && sm_shown(&S.menu) == SM_TRIGGER, "down three times: sel %u, %u stock calls", S.menu.sel, n_keys);
         menu_pass(14, 30);                               /* right on Source */
         CHECK(f_trig[0] == 1 && n_keys == 0, "right on Source: %u", f_trig[0]);
         menu_pass(13, 30);
         CHECK(f_trig[0] == 0 && n_keys == 0, "left on Source: %u", f_trig[0]);
         menu_pass(11, 30);
-        CHECK(S.menu.sel == 1 && n_keys == 0, "up: sel %u", S.menu.sel);
+        CHECK(S.menu.sel == 2 && n_keys == 0, "up: sel %u", S.menu.sel);
         calls[0] = 0;
         for (int k = 1; k <= 4; k++)                     /* F1..F4: no function, and the stock bar stays asleep */
             menu_pass(k, 30);
-        CHECK(n_keys == 0 && !n_soft_wake && !n_soft_dispatch && f_menu_visible == 0 && sm_shown(&S.menu) == SM_TRIGGER && S.menu.sel == 1 && !n_bar_frames,
+        CHECK(n_keys == 0 && !n_soft_wake && !n_soft_dispatch && f_menu_visible == 0 && sm_shown(&S.menu) == SM_TRIGGER && S.menu.sel == 2 && !n_bar_frames,
               "soft keys: %u stock calls, %u wakes, visible %u, list %d", n_keys, n_soft_wake, f_menu_visible, sm_shown(&S.menu));
         CALLS("", "soft keys called '%s'", calls);
         menu_pass(18, 30);                               /* Run/Stop: stock, the list stays */
@@ -5508,31 +5509,32 @@ int main(int argc, char **argv)
             CHECK(n_keys == 1 && last_key == 11, "62.1 an arrow after F1: %u stock calls", n_keys);
             menu_pass(3, 30);                            /* which cursor, with none on: nothing */
             CHECK(f_focus == 3 && f_cur_sel == 0 && drawn_is("-"), "62.2 F3 with the cursors off: focus %u, cursor %u", f_focus, f_cur_sel);
-            menu_pass(2, 30);                            /* the type: CH1 voltage, and the arrows are the cursors' */
-            CHECK(f_cur_type == 0 && f_cur_mode == 0 && f_focus == 2 && drawn_is("Cur. CH1") && drawn_is("A"), "62.3 F2: type %u mode %u focus %u", f_cur_type, f_cur_mode, f_focus);
-            menu_pass(2, 30);
-            CHECK(f_cur_type == 1 && f_focus == 2 && drawn_is("Cur. CH2"), "62.3 F2 again: type %u", f_cur_type);
-            menu_pass(2, 30);
-            CHECK(f_cur_type == 2 && f_cur_mode == 1 && drawn_is("Cur. time"), "62.3 F2 a third time: type %u mode %u", f_cur_type, f_cur_mode);
-            menu_pass(3, 30);                            /* the names show and the cursors have the arrows: the next cursor */
-            CHECK(f_focus == 2 && f_cur_sel == 1 && drawn_is("B"), "62.4 F3: cursor %u", f_cur_sel);
+            /* step 64 (issue 8, the answer to step 62; mockup A): with cursors on the line holds the cursor bar - the type
+             * and the readings A, B and their difference, each above its key - and it stays. F1 then steps the type,
+             * F2 / F3 / F4 give the arrows to cursor A / B / both. */
+            menu_pass(2, 30);                            /* cursors off: F2 switches them on: CH1 voltage, and the arrows are the cursors' */
+            CHECK(f_cur_type == 0 && f_cur_mode == 0 && f_focus == 2 && drawn_is("Cur CH1") && any_drawn("A:") && any_drawn("B:") && any_drawn("d:") &&
+                  !any_drawn("Trg ") && y_of("Cur CH1") == 206, "64.1 F2: type %u mode %u focus %u, bar at %d", f_cur_type, f_cur_mode, f_focus, y_of("Cur CH1"));
+            menu_pass(1, 30);                            /* the bar is up: F1 is the type */
+            CHECK(f_cur_type == 1 && f_focus == 2 && drawn_is("Cur CH2"), "64.2 F1: type %u focus %u", f_cur_type, f_focus);
+            menu_pass(1, 30);
+            CHECK(f_cur_type == 2 && f_cur_mode == 1 && drawn_is("Cur Time"), "64.2 F1 again: type %u mode %u", f_cur_type, f_cur_mode);
+            menu_pass(3, 30);                            /* F3: cursor B */
+            CHECK(f_focus == 2 && f_cur_sel == 1, "64.3 F3: cursor %u focus %u", f_cur_sel, f_focus);
+            menu_pass(4, 30);                            /* F4: both, and no single-shot trigger */
+            CHECK(f_cur_sel == 2 && f_trig[3] == 0, "64.3 F4: cursor %u, sweep %u", f_cur_sel, f_trig[3]);
+            menu_pass(2, 30);                            /* F2: cursor A, and the type stays */
+            CHECK(f_cur_sel == 0 && f_cur_type == 2, "64.3 F2: cursor %u, type %u", f_cur_sel, f_cur_type);
+            f_focus = 3;                                 /* the arrows were given to the time base (the Hori key): a cursor key takes them back */
             menu_pass(3, 30);
-            CHECK(f_cur_sel == 2 && drawn_is("A+B"), "62.4 F3 again: cursor %u", f_cur_sel);
-            menu_pass(3, 30);
-            CHECK(f_cur_sel == 0 && drawn_is("A"), "62.4 F3 a third time: cursor %u", f_cur_sel);
-            menu_pass(1, 30);                            /* Time, then the cursors again: the same cursor, no step */
-            menu_pass(3, 30);
-            CHECK(f_focus == 2 && f_cur_sel == 0, "62.4 back to the cursors: focus %u, cursor %u", f_focus, f_cur_sel);
-            wait_ms(3300);                               /* the names are gone: F3 shows the cursor the arrows move, and steps only when pressed again */
-            CHECK(!any_drawn("Time") && !any_drawn("Cur."), "62.5 3.3 s later the names are still on the line");
-            f_cur_sel = 1;
-            menu_pass(3, 30);
-            CHECK(f_focus == 2 && f_cur_sel == 1 && drawn_is("B"), "62.5 F3 with the names gone: cursor %u", f_cur_sel);
-            menu_pass(3, 30);
-            CHECK(f_cur_sel == 2, "62.5 ... and again: cursor %u", f_cur_sel);
-            menu_pass(2, 30);                            /* the type once more: off, and the arrows go back to the time base */
-            CHECK(f_cur_type == 3 && f_cur_mode == 2 && f_focus == 3 && drawn_is("Cur. off") && drawn_is("-"), "62.6 F2 to off: type %u mode %u focus %u", f_cur_type,
-                  f_cur_mode, f_focus);
+            CHECK(f_focus == 2 && f_cur_sel == 1, "64.3 F3 from the time base: focus %u, cursor %u", f_focus, f_cur_sel);
+            wait_ms(3300);                               /* the bar stays */
+            CHECK(drawn_is("Cur Time") && any_drawn("A:") && !any_drawn("Trg "), "64.4 3.3 s later the bar is gone");
+            menu_pass(1, 30);                            /* the type once more: off, the arrows go back to the time base, and the four names show */
+            CHECK(f_cur_type == 3 && f_cur_mode == 2 && f_focus == 3 && drawn_is("Cur. off") && drawn_is("-") && drawn_is("Time") && !any_drawn("A:"),
+                  "64.5 F1 to off: type %u mode %u focus %u", f_cur_type, f_cur_mode, f_focus);
+            wait_ms(3300);
+            CHECK(!any_drawn("Time") && !any_drawn("Cur"), "64.5 3.3 s later the names are still on the line");
             ch_on[0] = 0;                                /* a voltage cursor only for a channel that is on */
             menu_pass(2, 30);
             CHECK(f_cur_type == 1, "62.6 F2 with CH1 off: type %u", f_cur_type);
@@ -5586,6 +5588,7 @@ int main(int argc, char **argv)
          * a choice, a switch, an action and V/div (stock: no repeat) step once per press */
         menus_reset();
         menu_pass(17, 30);
+        S.menu.sel = 1;                                  /* Level (the list opens on Sweep) */
         f_level[0][0] = -100;
         calls[0] = 0;
         arrow_down(14, 50, 10);                          /* Level, right held 0.5 s */
@@ -5597,7 +5600,7 @@ int main(int argc, char **argv)
         calls[0] = 0;
         press(13);                                       /* a new press is one step again */
         CALLS("trig_level(-1) ", "Level, a short press after the hold called '%s'", calls);
-        S.menu.sel = 2;                                  /* Source: one change however long the key is down */
+        S.menu.sel = 3;                                  /* Source: one change however long the key is down */
         f_trig[0] = 0;
         arrow_down(14, 200, 10);
         arrow_up();
@@ -5655,10 +5658,12 @@ int main(int argc, char **argv)
         CHECK(S.menu.sel == 1, "physical down: sel %u", S.menu.sel);
         set("KEY 12");                                   /* and the remote key of the desktop app */
         pass();
+        set("KEY 12");
+        pass();
         set("KEY 14");
         pass();
         pass();
-        CHECK(S.menu.sel == 2 && f_trig[0] == 1 && !f_key_first, "KEY 12, KEY 14: sel %u, source %u", S.menu.sel, f_trig[0]);
+        CHECK(S.menu.sel == 3 && f_trig[0] == 1 && !f_key_first, "KEY 12 twice, KEY 14: sel %u, source %u", S.menu.sel, f_trig[0]);
         f_trig[0] = 0;
         set("KEY 17");
         pass();
@@ -8170,6 +8175,8 @@ int main(int argc, char **argv)
         f_mode = 0;
         /* 27a. the arrows with no list open: the value popup of a step is on the bottom line in the
          * frame of that very pass, and the stock renderer never gets to draw it */
+        f_cur_type = 3;                                  /* cursors off: with them on the line has the cursor bar when no message is up (step 64) */
+        f_cur_mode = 2;
         f_focus = 1;
         f_menu_cur = 1;
         phys_key = 11;
@@ -8300,12 +8307,18 @@ int main(int argc, char **argv)
             decode_task(2);
             sys_pass(30);
             CHECK(P.mode == 1 && drawn_is("Sucess"), "before key %d: no message", enders[i]);
+            f_cur_type = 3;                              /* (cursors off again: F2 switched them on, and then the keys are the cursor bar's) */
+            f_cur_mode = 2;
             tap(enders[i]);
-            /* (F1..F4 put their own four names on the line in its place, step 62) */
-            CHECK((enders[i] <= 4 ? P.mode && P.id == POP_QUICK_ID : !P.mode) && !any_drawn("Sucess") && !f_popup_on, "key %d: the message is still there",
+            /* (F1, F3, F4 put their own four names on the line in its place, step 62; F2 switches the cursors on, and
+             * the line then has the cursor bar, step 64) */
+            CHECK((enders[i] == 2 ? !P.mode && f_cur_type == 0 && any_drawn("Cur CH1") : enders[i] <= 4 ? P.mode && P.id == POP_QUICK_ID : !P.mode) &&
+                  !any_drawn("Sucess") && !f_popup_on, "key %d: the message is still there",
                   enders[i]);
             msg_off();
         }
+        f_cur_type = 3;
+        f_cur_mode = 2;
         f_stopped = 0;
         msg_off();
 
@@ -17523,8 +17536,8 @@ static void section47(void)
         unsigned writes = n_fpga_writes, src = FW_TRIG_SRC, sel = FW_SEL_CH;
         menu_state_t before = S.menu;
         snprintf(rep, sizeof rep, "%s", query("R TRIG"));
-        CHECK(!strncmp(rep, "# rows list=TRIGGER n=7 title=TRIGGER\n0|Level|", 46) && strstr(rep, "\n1|Set level to 50 %|>\n") &&
-              strstr(rep, "\n2|Source|CH1\n") && strstr(rep, "\n4|Sweep|") && strstr(rep, "\n6|Force trigger|>|grey\n# end\n") &&
+        CHECK(!strncmp(rep, "# rows list=TRIGGER n=7 title=TRIGGER\n0|Sweep|", 46) && strstr(rep, "\n2|Set level to 50 %|>\n") &&
+              strstr(rep, "\n3|Source|CH1\n") && strstr(rep, "\n1|Level|") && strstr(rep, "\n6|Force trigger|>|grey\n# end\n") &&
               count_str(rep, "\n") == 9, "47.2 the trigger list:\n%s", rep);
         CHECK(n_fpga_writes == writes && FW_TRIG_SRC == src && FW_SEL_CH == sel && !memcmp(&before, &S.menu, sizeof before),
               "47.2 reading the rows changed something: %u FPGA writes", n_fpga_writes - writes);

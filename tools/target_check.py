@@ -87,6 +87,9 @@ REVIEWED = {
         # run_fft 0x2000E994 is FW_FIL_BUF + 4096 = FIL + 4132, EXTENTS; meter.o mm_unit_text 0x08081708 is a tbb table,
         # objects(); scope_lists.o popup_draw 0x0804F000 is FW_STR(0xB4) 0x0804F150 split by GCC, extents(T).)
         ("scope_lists.o", "meas_value", 0x20002678): "FW_CUR_TIME(2) = 0x20002660 + 0x18 (= a05's FW_ICON_USB_DRAW)",
+        # The cursor bar (step 64) reads the same three times: cbar_draw's literals are 0x20002660 (FW_CUR_TIME's base) and
+        # 0x20002678, beside FW_CUR_VOLT's 0x20002650 and 0x20002670 (read in the object, 2026-12-14).
+        ("scope_lists.o", "cbar_draw", 0x20002678): "FW_CUR_TIME(2) = 0x20002660 + 0x18 (= a05's FW_ICON_USB_DRAW)",
     },
 }
 

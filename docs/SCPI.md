@@ -290,13 +290,15 @@ two). The reply:
 
 ```
 # rows list=TRIGGER n=7 title=TRIGGER
-0|Level|1.20V
-1|Set level to 50 %|>
-2|Source|CH1
+0|Sweep|Auto
+1|Level|1.20V
+2|Set level to 50 %|>
 ...
 6|Force trigger|>|grey
 # end
 ```
+
+(From build 30054796 on Sweep is the Trigger list's first row; before, it was row 4, behind Slope.)
 
 A line per row: its number, its label and its value as the scope shows them, separated by `|`, and `|grey` behind a
 row that does not apply now (the scope draws it dim). A switch reads `on` or `off`, the degree ring `deg`, and `>`

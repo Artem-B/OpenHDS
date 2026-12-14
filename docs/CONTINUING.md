@@ -190,7 +190,7 @@ The current build is in [release/](../release/). What it does is in the [README]
 
 **Limits to plan around**
 
-- Flash: about 5.6 KB are free (build 30025360), most of it in the regions `FLASH5`, `FLASH11` and `FLASH16`;
+- Flash: about 5.2 KB are free (build 30054796), most of it in the regions `FLASH5`, `FLASH11` and `FLASH16`;
   the others are full to a few dozen bytes. `tools/build_patch.py` prints the figures for each region.
 - RAM: the state struct is full, and so is `RAM2` (3,008 of 3,016 bytes). New state needs room found first; the
   area strips free is there only while strips draw.
