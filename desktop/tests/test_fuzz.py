@@ -20,7 +20,7 @@ DECODE_ARG = re.compile(
     r"|OPT [0-3]|GEN (DMX|RDM|INV|OFF)|BAUD (AUTO|9600|19200|38400|57600|115200|125000|250000|500000|1000000)"
     r"|FORMAT (8N1|8N2|8E1|8O1|7E1|7O1)I?"
     r"|THEme ([0-9]|1[0-5])|THEme (SAVE|DEL) [1-8]"
-    r"|COLour ([3-9]|1[0-6]) [0-9A-F]{4}|KEY ([1-8]|1[0-8])|X [01]")       # no KEY 9: the System key
+    r"|COLour ([3-9]|1[0-6]) [0-9A-F]{4}|KEY ([1-8]|1[0-8]|10[67]|117)|X [01]")       # no KEY 9, the System key, nor 109
 THEME_PUT = re.compile(r"THEme P [1-8] ([3-9]|1[0-5]) ((?:[0-9A-F]{4}){1,3})")     # 1 to 3 colours, all inside e..15
 THEME_NAME = re.compile(r"THEme N [1-8] ([A-Za-z0-9.+-]+(?: [A-Za-z0-9.+-]+)*)")   # 1 to 15 characters
 FLASH_READ = re.compile(r":MEMory\? F (0|[1-9]\d*) ([1-9]\d*)")       # `:MEMory? F <start> <count>`, decimal
@@ -108,7 +108,7 @@ NEAR_MISSES = [
     "FORMAT 9N1", "FORMAT 8N1X", "FFT", "P", "PROTO", "PROTO uart", "PROTO RS485", "PROTO  UART", "PID", "O", "OPT",
     "OPT 4", "OPT 9", "OPT -1", "OPT 01", "OFF", "ON", "B", "BAUD", "BAUD 1200", "BAUD auto", "BAUD 9600 ", "BAUD 0",
     "1", "0", "?", "RUN;REBOOT", "RUN\nUPDATE", "RUN#", "RUN UPDATE", "STOP REBOOT", "HUNT;UPDATE 10",
-    "KEY 9", "KEY 09", "KEY 009", "KEY 0", "KEY 19", "KEY 90", "KEY 01", "KEY", "KEY ", "KEY 1 ", "KEY  1", "key 9",
+    "KEY 9", "KEY 09", "KEY 009", "KEY 109", "KEY 105", "KEY 116", "KEY 0", "KEY 19", "KEY 90", "KEY 01", "KEY", "KEY ", "KEY 1 ", "KEY  1", "key 9",
     "key 18", "Key 1", "KEYS 1", "KEYSET 9", "KEY 9;KEY 1", "KEY 1.0", "KEY -9", "K", "KE", "THEme", "THEme 16", "THEme 01",
     "THEME 1", "THE 1", "theme 1", "THEme 1 ", "THEme  1", "COLour", "COLour 5", "COLour 2 F800", "COLour 17 F800",
     "COLour 5 f800", "COLour 5 F80", "COLour 5 F8000", "COLour 05 F800", "COLOUR 5 F800", "COL 5 F800", "COLour 5  F800",

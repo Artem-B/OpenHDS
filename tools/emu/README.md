@@ -5,8 +5,9 @@ HDS2202SE_LSc on the 1 MB board: see "Other stock programs") runs in a Cortex-M4
 commands go through the stock code; the picture is the 4-bit UI layer the firmware pushes to the
 FPGA. Nothing here talks to the real device.
 
-Python: `%USERPROFILE%\re-tools\pyenv\Scripts\python.exe` (needs `unicorn` and `Pillow`, nothing else).
-Run everything from the repository root.
+Python 3.12 with `unicorn` and `Pillow` (`pip install unicorn pillow`), nothing else. It runs on Windows and on Linux, and
+the same package gives the same pictures on both, pixel for pixel (checked 2026-12-16 with 30 screens and the tests in
+`tests/`). Run everything from the repository root.
 
 ## Render a screen
 

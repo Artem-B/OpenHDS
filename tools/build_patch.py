@@ -221,6 +221,12 @@ BSS_REGION = {"c06": "RAM2", "c11": "RAM2"}
 # the build stops if they do not fit there (place); the link is checked for it (tail_check). What the tail then holds
 # runs only after the set-up, never in safe mode (checked in the emulator: c06_port.md).
 IN_IMAGE = {"c06": ("decode_ui", "strip_pixel", "strips", "wave_csv", "meter", "keepset", "theme", "reboot", "menu")}   # (menu: menu_fill, the start screen)
+# Targets whose TAIL must stay empty, and the build stops if it cannot. a05: its program also goes to the other models
+# (tools/model_package.py), in a package cut to the length of OWON's own program, the only length their bootloaders
+# have been seen to take; with code behind that length no such package can be made. Found at the release of step 68's
+# build 30197997 (2026-12-16): the regions had filled up, keepset alone went to the tail, and every model but the HDS2202S
+# would have been left without a patch.
+EMPTY_TAIL = ("a05",)
 STOCK_ADDRESS = r"0x(?:08|20)[0-9A-Fa-f]{6}"       # how the sources write an address of the stock image (flash, RAM)
 
 
@@ -411,6 +417,40 @@ def place(objs):
         with open(os.path.join(BUILD, f"place_{region}.ld"), "w", encoding="utf-8") as f:
             f.write(f"/* written by tools/build_patch.py: the input sections of {region} */\n" + "\n".join(text) + "\n")
     return used
+
+
+def empty_tail(elf):
+    """For a target in EMPTY_TAIL: move what place() put into TAIL to regions that have room for it in the linked patch
+    (place() goes by the objects' sizes and keeps MARGIN back; the link then merges equal strings, so a region can have
+    more room than it counted). Rewrites the place_<region>.ld lists; nothing that is not in the tail changes its place.
+    Returns the sections moved, [(section, region)]: the caller links again. Stops if one of them fits nowhere."""
+    if TARGET.NAME not in EMPTY_TAIL:
+        return []
+    path = lambda region: os.path.join(BUILD, f"place_{region}.ld")
+    head, *lines = open(path(TAIL), encoding="utf-8").read().splitlines()
+    lines = [line for line in lines if line.strip()]
+    if not lines:
+        return []
+    sizes = {name: n for name, n, _, _, _ in input_sections(elf)}
+    used = {name: sizes.get(section, 0) for name, section, _, _ in REGIONS}
+    size = {name: hi - lo for name, _, lo, hi in REGIONS}
+    moved = []
+    for line in lines:
+        stem, name = re.fullmatch(r"\*(\w+)\.o\((\S+)\)", line).groups()
+        n, align = next((n, align) for s, n, _, align, _ in input_sections(os.path.join(BUILD, stem + ".o")) if s == name)
+        end = lambda r: (used[r] + align - 1) // align * align + n
+        fits = [r for r in size if r != TAIL and end(r) <= size[r]]
+        if not fits:
+            sys.exit(f"{stem}.o: section {name} ({n} bytes) fits only behind OWON's program ({TAIL}), which must stay empty on "
+                     f"{TARGET.NAME} (EMPTY_TAIL): free " + ", ".join(f"{r} {size[r] - used[r]}" for r in size if r != TAIL))
+        region = min(fits, key=lambda r: size[r] - used[r])
+        used[region] = end(region)
+        with open(path(region), "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+        moved.append((f"{stem}.o({name})", region))
+    with open(path(TAIL), "w", encoding="utf-8") as f:
+        f.write(head + "\n")
+    return moved
 
 
 def tail_check(folder):
@@ -667,8 +707,13 @@ def main():
             "-o", objs[-1])
     place(objs)
     users = ram2_users(objs)
-    run(tool("gcc"), *CFLAGS, "-T", os.path.join(FW, "link.ld"), "-L", BUILD, "-Wl,--no-warn-rwx-segments",
-        "-Wl,-Map=" + os.path.join(BUILD, "patch.map"), "-o", elf, *objs, "-lgcc")
+    link = lambda: run(tool("gcc"), *CFLAGS, "-T", os.path.join(FW, "link.ld"), "-L", BUILD, "-Wl,--no-warn-rwx-segments",
+                       "-Wl,-Map=" + os.path.join(BUILD, "patch.map"), "-o", elf, *objs, "-lgcc")
+    link()
+    moved = empty_tail(elf)
+    if moved:
+        print(f"{TAIL} (the tail) emptied: " + ", ".join(f"{what} to {region}" for what, region in moved))
+        link()
     # what the link made: the regions' sections and the two RAM sections, each at the start of its
     # region and inside it, and nothing else (a section that no list names would be one of its own)
     sizes = {name: (n, addr) for name, n, addr, _, flags in input_sections(elf) if "ALLOC" in flags and n}
@@ -681,6 +726,8 @@ def main():
         if addr < lo or addr > lo + 7 or addr + n > hi:   # (a start up to 7 bytes in: the alignment of 64-bit fields, as in RAM2)
             sys.exit(f"{section}: {n} bytes at {addr:#x} do not fit {name} ({hi - lo} bytes at {lo:#x})")
         sizes[name] = (n, addr)
+    if TARGET.NAME in EMPTY_TAIL and sizes[TAIL][0]:
+        sys.exit(f"{TAIL} holds {sizes[TAIL][0]} bytes: it must stay empty on {TARGET.NAME} (EMPTY_TAIL)")
     if set(sizes) != {name for name, _, _, _ in REGIONS + [RAM, RAM2]}:
         sys.exit(f"the link made sections that have no region: {sorted(set(sizes) - {r[0] for r in REGIONS + [RAM, RAM2]})}")
     in_tail = tail_check(BUILD)                   # (IN_IMAGE targets only: nothing of those objects in the tail)

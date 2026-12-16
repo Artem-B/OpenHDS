@@ -26,7 +26,7 @@ from PySide6 import QtCore, QtGui
 from scopelink import Firmware
 from scopelink.errors import NotAvailable, PreconditionFailed, ScopeLinkError
 
-from . import builds, drivefiles, flashbackup, typed
+from . import builds, drivefiles, flashbackup, links, typed
 from .linkspeed import LinkSpeed, LinkTimes, line as speed_line
 from .scopemenus import ScopeMenus
 
@@ -37,7 +37,7 @@ def facts(client):
     """[(name, value, state)] about the scope the client talks to, or last talked to. state: plain,
     ok (green) or bad (red)."""
     ident = client.identity
-    link = ("simulated scope" if client.simulated else "USB 5345:1234 · WinUSB", "plain") if client.connected \
+    link = ("simulated scope" if client.simulated else links.usb_name(), "plain") if client.connected \
         else ("not connected", "bad")
     if ident is None:
         return [(name, "–", "plain") for name in ("Model", "Stock firmware", "Patch", "Patch build", "Safe mode")] + \

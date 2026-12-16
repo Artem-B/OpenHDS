@@ -233,6 +233,12 @@ def menus(m, value):
     m.wait_ms(300)
 
 
+def list_key(m, key):
+    """A menu key whose list is wanted, whatever the arrows have: with Menu keys = List first (FW_SET_STYLE bit 1, step 68)."""
+    m.wr(addr(m, 0x20001E4D), bytes([2]))
+    m.key(key, settle_ms=300)
+
+
 def stock_fft(m, on=True):
     """OWON's FFT on (or off) the stock way: Menus = Stock, Measure, F3 (the FFT page), F1 (on / off); then Back and the
     menus the machine had."""
@@ -519,7 +525,7 @@ def sec_probe(a):
     say("probe: the Ratio row of the CH list against the stock program's own answer (`:CH1:PROBe?`)")
     for path, label in ((a.p5, "patched A05"), (a.p11, "patched C11")):
         m = mk(path)
-        m.key(6)
+        list_key(m, 6)
         m.wait_ms(300)
         before = rows(m, "CH")
         ratio = next(i for i, l in enumerate(before) if l.split("|")[1] == "Probe ratio")
@@ -853,7 +859,7 @@ def sec_stack(a):
         m.key(18, settle_ms=300)
 
     def hori_row(m, row):                 # the Horizontal list's "XY / FFT / Bode" row: right until it reads `row`
-        m.key(7, settle_ms=300)
+        list_key(m, 7)
         at = hori_value(m)[0]
         for _ in range(at):
             m.key(12, settle_ms=80)
@@ -961,7 +967,7 @@ def sec_fftclash(a):
     stock_fft(m)
     m.wait_ms(1500)
     fft, wc = stock_plot(m)
-    m.key(7, settle_ms=300)
+    list_key(m, 7)
     at, v, line = hori_value(m)
     for _ in range(at):
         m.key(12, settle_ms=80)
@@ -984,7 +990,7 @@ def sec_fftclash(a):
     # 3. OWON's FFT off: our FFT plot screen on, its live FFT running
     stock_fft(m, False)
     m.wait_ms(800)
-    m.key(7, settle_ms=300)
+    list_key(m, 7)
     at, v, line = hori_value(m)
     for _ in range(at):
         m.key(12, settle_ms=80)
@@ -1212,7 +1218,7 @@ def sec_ram2(a):
     step("*IDN? and stock queries", lambda: [m.scpi(c) for c in ("*IDN?", ":CH1:SCALe?", ":HORizontal:SCALe?", ":TRIGger:STATus?", ":MEASurement:CH1:MAX?")])
     step("Auto", lambda: (m.key(16, settle_ms=300), m.wait_ms(3000)))
     step("multimeter: keys; generator: keys; scope", keys(5, 12, 14, 1, 2, 3, 4, 8, 5, 1, 14, 4, 8, 5))
-    step("FFT screen (ours), Run 2 s, Back", lambda: (m.scpi(":DECode MENU 0"), m.key(7, settle_ms=300),
+    step("FFT screen (ours), Run 2 s, Back", lambda: (m.scpi(":DECode MENU 0"), list_key(m, 7),
                                                      [m.key(12, settle_ms=80) for _ in range(hori_value(m)[0])],
                                                      [m.key(14, settle_ms=300) for _ in range(2) if hori_value(m)[1] != "FFT"],
                                                      m.key(8, settle_ms=400), m.key(1, settle_ms=500), m.wait_ms(2000), m.key(1, settle_ms=400), m.key(8, settle_ms=400)))

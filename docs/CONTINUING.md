@@ -18,8 +18,8 @@ The patch is not a new firmware. It is new code placed inside the stock image, a
 where the stock code is made to call it.
 
 - **Room.** The patch needs English only, so it takes the flash that held the fonts and texts of the other
-  languages, tables only the generator's rarely used waveforms need, the letters of the large 60-pixel font that
-  the firmware never draws, and the unused end of the slot. These are the regions `FLASH` to `FLASH21` in
+  languages, tables only the generator's rarely used waveforms need, and the letters of the large 60-pixel font that
+  the firmware never draws. These are the regions `FLASH` to `FLASH21` (without `FLASH10`, see "Limits to plan around") in
   [fw/link.ld](../fw/link.ld). The build script decides which function goes into which region.
 - **Hooks.** Each is one changed call or table entry, listed at the top of
   [tools/build_patch.py](../tools/build_patch.py): the main loop (the decoder's task), the key task (list menus:
@@ -190,8 +190,13 @@ The current build is in [release/](../release/). What it does is in the [README]
 
 **Limits to plan around**
 
-- Flash: about 4.6 KB are free (build 30153717), most of it in the regions `FLASH5`, `FLASH11` and `FLASH16`;
-  the others are full to a few dozen bytes. `tools/build_patch.py` prints the figures for each region.
+- Flash: full. About 1.2 KB are left (build 30214084), in pieces: 296 bytes in `FLASH4`, 168 in `FLASH16`, 136 in `FLASH`,
+  128 in `FLASH11`, a few dozen in each of the others. `tools/build_patch.py` prints the figures for each region. A new
+  feature needs room made first.
+- The 2,116 bytes of `FLASH10`, behind the end of OWON's program, do not count: they must stay empty in the build for
+  the 512 KB boards. The packages for the other models are cut to the length of OWON's own program, the only length their
+  bootloaders have been seen to take, and cannot be made when code lies behind it. The build stops rather than use that
+  region (`EMPTY_TAIL` in `tools/build_patch.py`).
 - RAM: the state struct is full, and so is `RAM2` (3,008 of 3,016 bytes). New state needs room found first; the
   area strips free is there only while strips draw.
 - Stack: the deepest chain uses 520 of the 520 bytes (the Bode fit under the hunt): anything added to that chain needs
@@ -253,6 +258,7 @@ read-only rights and no secrets:
 |---|---|
 | Firmware host tests | `python fw/test/run_tests.py` with gcc on Linux, and a second time with AddressSanitizer and UndefinedBehaviorSanitizer (`CFLAGS_EXTRA`, see the script's head) |
 | Desktop app tests | `python -m unittest discover -s tests` in `desktop/` on Python 3.12, on the simulated scope (`SCOPEAPP_FORBID_REAL=1`, `QT_QPA_PLATFORM=offscreen`) |
+| Desktop app for Linux | Builds the stand-alone program on Ubuntu 22.04 (`desktop/tools/build_exe.py --tar`), checks the unpacked result, opens its window on the simulated scope under a virtual X server, and keeps the `.tar.gz` and a picture of the window with the run |
 | Tool tests | `tools/test_fwpatch.py`, `test_model_package.py`, `test_make_release.py`, `test_theme.py`, `test_ram2.py` (with Ubuntu's Arm GCC), `test_check_package.py`, `test_usb_backup.py`, `test_trigger_position.py` (with numpy) and the emulator's `tools/emu/tests/test_build_id.py` on Linux; `test_usb_update.py` on Windows |
 | Publication guard | `tools/publish_guard.py` (below) |
 

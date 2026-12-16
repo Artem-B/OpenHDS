@@ -13,9 +13,10 @@ OUT_FOLDER     gets OpenHDS_patcher_build<N>.html (all patches inside: the one f
                HDS3202S_build<N>_needs-OWON-HDS3202S_V2.hdspatch), and patch-files-for-python_build<N>.zip (patches/,
                models.md, a README) to attach to a release in their place. GitHub lists a release's files by name, case
                ignored: OpenHDS-Desktop-windows.zip, the page, then this zip. Last, sha256_build<N>.md: the SHA-256 of
-               the page and the zip as a block for the release notes (not a release file: a release has exactly three).
+               the page and the zip as a block for the release notes (not a release file: a release has the two, and the app
+               for Windows and for Linux).
                The SHA-256 of every file written is printed at the end. `--sha256` makes the same block for any files:
-               the app zip is made after this, and the notes list all three of a release's files.
+               the app's files are made after this, and the notes list all of a release's files.
 
 --pair         one more patch, for a program that is not BUILD.upp's: PATCHED.upp is our build for exactly STOCK.upp
                (another board or firmware line, built with its own target: tools/build_patch.py --target). Both must
@@ -48,7 +49,8 @@ import model_package  # noqa: E402
 # of the same line is untried until someone installs it.
 TESTED = {"HDS2202S_LS": "V2.5.1"}                               # installed and used here: model -> OWON's version
 # models a user installed OpenHDS on and reported working: model -> (OWON's version, the report)
-REPORTED = {"HDS242S_1": ("V8.8.2", "https://github.com/FromAtotheZ/OpenHDS/issues/2")}
+REPORTED = {"HDS242S_1": ("V8.8.2", "https://github.com/FromAtotheZ/OpenHDS/issues/2"),
+            "HDS242_1": ("V8.8.2", "https://github.com/FromAtotheZ/OpenHDS/issues/13")}
 # what OWON's download page calls each model's current file (en.owon.com.cn/download.html, Exact Search: category,
 # series, model; the version box holds "V" and the wanted major version, e.g. V8; tab "Latest Firmware")
 DISPLAY = {"HDS2202S_LS": "HDS2202S", "HDS2202SE_LS": "HDS3202S", "HDS2202_LS": "HDS2202", "HDS2102S_LS": "HDS2102S",

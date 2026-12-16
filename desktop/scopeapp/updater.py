@@ -452,8 +452,8 @@ class Updater(QtCore.QObject):
                 return
             names = getattr(self.presence, "names", ("the scope", "the drive"))
             if self._present("drive"):
-                hint = (f"the scope is in drive mode ({names[1]}) but Windows gave it no usable drive letter; assign "
-                        "one in Disk Management and run the update again")
+                hint = (f"the scope is in drive mode ({names[1]}) but "
+                        + getattr(self.drives, "unusable", drive.WindowsDrives.unusable))
             elif self._present("control"):
                 hint = "the scope is still there as a scope: this firmware did not take :DECode UPDATE"
             else:
@@ -465,8 +465,9 @@ class Updater(QtCore.QObject):
             return self._wait_for_restart()
         self._letter = letter
         left = (self._restart_at - time.perf_counter()) * t.speed
-        self._end(ARM, f"drive {letter}: after {(time.perf_counter() - self._sent_at) * t.speed:.1f} s")
-        self.say(f"{letter}: is the scope's drive, {left:.0f} s before it restarts")
+        named = drive.label(self.drives, letter)
+        self._end(ARM, f"drive {named} after {(time.perf_counter() - self._sent_at) * t.speed:.1f} s")
+        self.say(f"{named} is the scope's drive, {left:.0f} s before it restarts")
         if left < t.margin:                     # a restart in mid-write could damage the FAT
             self._why_not_copied = (f"The drive appeared only {left:.0f} s before the restart: too late to start the "
                                     f"copy.")
@@ -492,7 +493,7 @@ class Updater(QtCore.QObject):
             try:
                 released, text = self.drives.release(letter)
             except Exception as e:              # an optional step: it must never fail the update
-                text = f"{letter}: release failed ({e!r}); {drive.UNRELEASED}"
+                text = f"{drive.label(self.drives, letter)} release failed ({e!r}); {drive.UNRELEASED}"
             notes.append(text)
         self._copyDone.emit(digest, (problem, notes), time.perf_counter() - started)
 

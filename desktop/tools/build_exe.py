@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Builds the desktop app as a Windows program that runs without Python (PyInstaller, one folder).
+"""Builds the desktop app as a program that runs without Python (PyInstaller, one folder), for the system it runs on:
+Windows or Linux.
 
     python desktop/tools/build_exe.py                 build  <out>/dist/OpenHDS-Desktop/OpenHDS-Desktop.exe
+                                                      (on Linux: .../OpenHDS-Desktop, and beside it install.sh, the
+                                                      USB rule and the icon, from desktop/linux)
+    python desktop/tools/build_exe.py --tar           on Linux, after the build: <out>/OpenHDS-Desktop-linux-<cpu>.tar.gz,
+                                                      unpacked again and checked
     python desktop/tools/build_exe.py --full          ... and keep the parts of Qt the app does not use
     python desktop/tools/build_exe.py --shortcut      no build: shortcuts to the built program on the
                                                       Desktop and in the Start menu
@@ -13,6 +18,10 @@ into the repository. Run it with a Python that has the app's requirements and Py
     python -m venv ../exe_build/venv
     ../exe_build/venv/Scripts/python -m pip install -r desktop/requirements.txt pyinstaller
 
+(Linux: ../exe_build/venv/bin/python.) A Linux program runs on systems whose C library is as new as the one it was built
+with, or newer: build on the oldest system it is for. Qt itself needs glibc 2.34 (Ubuntu 22.04, Debian 12, Fedora 35).
+The packages Qt loads must be there at the build, so that they are bundled: the CI's job has the list.
+
 What the built program does differently from `python -m scopeapp` (all of it in the small start-up
 script this file writes into <out>/work, none of it in the app):
 
@@ -21,28 +30,33 @@ script this file writes into <out>/work, none of it in the app):
     naming that file.
   - The folders the app writes (logs, sessions, meterlogs) are beside the exe, not inside
     _internal. If the exe's folder cannot be written to, they are in
-    %LOCALAPPDATA%/OpenHDS-Desktop instead.
+    %LOCALAPPDATA%/OpenHDS-Desktop (Linux: ~/.local/share/OpenHDS-Desktop) instead.
   - `OpenHDS-Desktop.exe --selfcheck` opens no window and no USB: it writes to the start log
     which of the bundled files it finds (recordings, icon, Qt plugins, the libusb DLL) and ends
     with exit code 0 when nothing is missing.
   - With the environment variable OPENHDS_SHOT=FILE.png it saves a picture of its window after
     OPENHDS_SHOT_AFTER seconds (8 if not given), and closes after that if OPENHDS_SHOT_QUIT is set.
 
-Every file inside the three packages that is not Python (scopeapp/simdata/*.bin, scopeapp/icon.ico,
-scopeapp/gen_shapes.npz where it exists) is bundled at the same place inside the program, which is
+Every file inside the three packages that is not Python (scopeapp/simdata/*.bin, scopeapp/icon.ico, the fonts in
+scopeapp/fonts - not on Windows, which does not use them -, scopeapp/gen_shapes.npz where it exists) is bundled at the same place inside the program, which is
 where the app looks for it.
 """
 import argparse
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DESKTOP = os.path.dirname(HERE)
 REPO = os.path.dirname(DESKTOP)
 DEFAULT_OUT = os.path.join(os.path.dirname(REPO), "exe_build")
 NAME = "OpenHDS-Desktop"
+WINDOWS = os.name == "nt"
+PROGRAM = NAME + (".exe" if WINDOWS else "")
+LINUX_FILES = ("install.sh", "70-openhds.rules", "openhds-desktop.png")     # of desktop/linux, beside the program
 PACKAGES = ("scopeapp", "scopelink", "scopedecode")
 ICON = os.path.join(DESKTOP, "scopeapp", "icon.ico")
 SHORTCUT_NAME = "OpenHDS Desktop (standalone)"
@@ -73,6 +87,21 @@ PRUNE = (
     "PySide6/plugins/imageformats/qwebp.dll", "PySide6/plugins/imageformats/qicns.dll",
     "PySide6/plugins/imageformats/qtga.dll", "PySide6/plugins/imageformats/qwbmp.dll",
 )
+PRUNE_LINUX = (
+    "PySide6/Qt/translations",
+    "PySide6/Qt/lib/libQt6Pdf.so*", "PySide6/Qt/lib/libQt6Quick*.so*", "PySide6/Qt/lib/libQt6Qml*.so*",
+    "PySide6/Qt/lib/libQt6VirtualKeyboard*.so*",
+    "PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so",
+    "PySide6/Qt/plugins/networkinformation", "PySide6/Qt/plugins/tls", "PySide6/Qt/plugins/generic",
+    "PySide6/Qt/plugins/platforms/libqminimal.so", "PySide6/Qt/plugins/platforms/libqlinuxfb.so",
+    "PySide6/Qt/plugins/platforms/libqvkkhrdisplay.so", "PySide6/Qt/plugins/platforms/libqvnc.so",
+    "PySide6/Qt/plugins/platforms/libqeglfs.so", "PySide6/Qt/plugins/platforms/libqminimalegl.so",
+    "PySide6/Qt/plugins/egldeviceintegrations",
+    "PySide6/Qt/plugins/platformthemes/libqgtk3.so",        # (it would bring the building PC's GTK along)
+    "PySide6/Qt/plugins/imageformats/libqpdf.so", "PySide6/Qt/plugins/imageformats/libqtiff.so",
+    "PySide6/Qt/plugins/imageformats/libqwebp.so", "PySide6/Qt/plugins/imageformats/libqicns.so",
+    "PySide6/Qt/plugins/imageformats/libqtga.so", "PySide6/Qt/plugins/imageformats/libqwbmp.so",
+)
 # taken out of every build: PyInstaller's hook for pyusb copies whatever libusb-win32 DLL the building
 # PC has in its system folder; the app only ever loads libusb_package's own libusb-1.0.dll
 PRUNE_ALWAYS = ("libusb0.dll",)
@@ -88,9 +117,11 @@ NAME = "OpenHDS-Desktop"
 
 
 def _data_root():
-    """The folder the program writes into: the exe's own, or one under %LOCALAPPDATA% when that is read-only."""
+    """The folder the program writes into: the exe's own, or the user's folder for program data when that is read-only."""
     base = os.path.dirname(os.path.abspath(sys.executable))
-    for root in (base, os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), NAME)):
+    own = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~") if os.name == "nt" else \
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    for root in (base, os.path.join(own, NAME)):
         try:
             os.makedirs(os.path.join(root, "logs"), exist_ok=True)
             probe = os.path.join(root, "logs", ".write-test")
@@ -174,7 +205,16 @@ def _selfcheck(log):
         log.write(("ok       " if shapes else "absent   ") + "scopeapp/gen_shapes.npz (optional: the app draws those shapes "
                   "only when the file is there)\n")
     qt = os.path.dirname(os.path.abspath(PySide6.__file__))
-    for plugin in ("platforms/qwindows.dll", "imageformats/qico.dll", "styles/qmodernwindowsstyle.dll"):
+    windows = os.name == "nt"
+    if not windows:
+        qt = os.path.join(qt, "Qt")
+        from scopeapp import theme
+        fonts = [f for f in os.listdir(theme.FONT_DIR) if f.endswith(".ttf")] if os.path.isdir(theme.FONT_DIR) else []
+        say(len(fonts) == 6, f"fonts: {len(fonts)} of 6 in {theme.FONT_DIR}")
+        for name in ("install.sh", "70-openhds.rules", "openhds-desktop.png"):
+            say(os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(sys.executable)), name)), name)
+    for plugin in ("platforms/qwindows.dll", "imageformats/qico.dll", "styles/qmodernwindowsstyle.dll") if windows else \
+            ("platforms/libqxcb.so", "platforms/libqwayland.so", "platforms/libqoffscreen.so", "imageformats/libqico.so"):
         found = os.path.isfile(os.path.join(qt, "plugins", *plugin.split("/")))
         if plugin.startswith("styles"):                 # the app uses Fusion, which is built into Qt
             if log:
@@ -182,14 +222,14 @@ def _selfcheck(log):
         else:
             say(found, "Qt plugin " + plugin)
     dll = libusb_package.get_library_path()
-    say(bool(dll) and os.path.isfile(str(dll)), f"libusb DLL: {dll}")
+    say(bool(dll) and os.path.isfile(str(dll)), f"libusb library: {dll}")
     if dll and os.path.isfile(str(dll)):
         try:
             import ctypes
-            ctypes.WinDLL(str(dll))                     # loads the library; calls nothing in it
-            say(True, "libusb DLL loads")
+            (ctypes.WinDLL if windows else ctypes.CDLL)(str(dll))        # loads the library; calls nothing in it
+            say(True, "libusb library loads")
         except OSError as error:
-            say(False, f"libusb DLL loads ({error})")
+            say(False, f"libusb library loads ({error})")
     try:
         import usb.backend.libusb1  # noqa: F401
         import usb.core  # noqa: F401
@@ -235,6 +275,15 @@ def _shot_later():
 
 
 def _tell(text):
+    if os.name != "nt":
+        import shutil
+        import subprocess
+        print(text, file=sys.__stderr__ or sys.stderr)
+        for tool in (["zenity", "--error", "--no-markup", "--text"], ["kdialog", "--error"], ["xmessage"]):
+            if shutil.which(tool[0]):                    # started from the menu nobody sees what is printed
+                subprocess.call(tool + [text])
+                break
+        return
     try:
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, text, NAME, 0x10)
@@ -275,6 +324,8 @@ def data_files():
     for package in PACKAGES:
         for folder, folders, files in os.walk(os.path.join(DESKTOP, package)):
             folders[:] = [f for f in folders if f != "__pycache__"]
+            if WINDOWS and os.path.basename(folder) == "fonts":
+                continue
             for name in sorted(files):
                 if not name.endswith((".py", ".pyc", ".pyo")):
                     found.append((os.path.join(folder, name), os.path.relpath(folder, DESKTOP)))
@@ -286,7 +337,7 @@ def folder_size(path):
     total = count = 0
     for folder, _, files in os.walk(path):
         for name in files:
-            total += os.path.getsize(os.path.join(folder, name))
+            total += os.lstat(os.path.join(folder, name)).st_size           # (a link is not the file it names)
             count += 1
     return total, count
 
@@ -301,9 +352,33 @@ def prune(internal, patterns):
                 gone += folder_size(path)[0]
                 shutil.rmtree(path)
             else:
-                gone += os.path.getsize(path)
+                gone += os.lstat(path).st_size
                 os.remove(path)
     return gone
+
+
+def drop_unneeded(internal):
+    """Linux: the system libraries that came along for a plugin which prune() has taken out: those beside the program that
+    no other file of it names as needed (readelf). Returns the bytes that went."""
+    def needed():
+        names = set()
+        for folder, _, files in os.walk(os.path.dirname(internal)):
+            for name in files:
+                path = os.path.join(folder, name)
+                if not os.path.islink(path) and (".so" in name or name == PROGRAM):
+                    text = subprocess.run(["readelf", "-d", path], capture_output=True, text=True).stdout
+                    names.update(line.split("[")[1].split("]")[0] for line in text.splitlines() if "(NEEDED)" in line)
+        return names
+    gone = 0
+    while True:
+        wanted = needed()
+        spare = [n for n in os.listdir(internal) if n.startswith("lib") and ".so" in n and n not in wanted
+                 and not n.startswith("libpython") and not os.path.islink(os.path.join(internal, n))]
+        if not spare:
+            return gone
+        for name in spare:
+            gone += os.path.getsize(os.path.join(internal, name))
+            os.remove(os.path.join(internal, name))
 
 
 def largest(path, count=12):
@@ -314,10 +389,10 @@ def largest(path, count=12):
         if os.path.isdir(full):
             for inner in os.listdir(full):
                 deep = os.path.join(full, inner)
-                size = folder_size(deep)[0] if os.path.isdir(deep) else os.path.getsize(deep)
+                size = folder_size(deep)[0] if os.path.isdir(deep) else os.lstat(deep).st_size
                 rows.append((size / 1e6, f"{name}/{inner}"))
         else:
-            rows.append((os.path.getsize(full) / 1e6, name))
+            rows.append((os.lstat(full).st_size / 1e6, name))
     return sorted(rows, reverse=True)[:count]
 
 
@@ -334,8 +409,8 @@ def build(out, full):
     launcher = os.path.join(work, "openhds_desktop_start.py")
     with open(launcher, "w", encoding="utf-8", newline="\n") as f:
         f.write(LAUNCHER)
-    args = [launcher, "--name", NAME, "--onedir", "--windowed", "--noconfirm", "--log-level", "WARN",
-            "--icon", ICON, "--distpath", dist, "--workpath", os.path.join(out, "build"), "--specpath", work,
+    args = [launcher, "--name", NAME, "--onedir", "--noconfirm", "--log-level", "WARN",
+            *(["--windowed", "--icon", ICON] if WINDOWS else []), "--distpath", dist, "--workpath", os.path.join(out, "build"), "--specpath", work,
             "--paths", DESKTOP,
             # pyusb finds its backend by name at run time, and the DLL is a file of libusb_package
             "--hidden-import", "usb.backend.libusb1", "--hidden-import", "libusb_package",
@@ -365,9 +440,12 @@ def build(out, full):
             if os.path.isdir(os.path.join(kept, name)) and not os.path.exists(os.path.join(program, name)):
                 os.makedirs(program, exist_ok=True)
                 shutil.move(os.path.join(kept, name), os.path.join(program, name))
-    exe = os.path.join(program, NAME + ".exe")
+    exe = os.path.join(program, PROGRAM)
     if not os.path.isfile(exe):
         sys.exit("the build did not produce " + exe)
+    for name in () if WINDOWS else LINUX_FILES:
+        shutil.copy(os.path.join(DESKTOP, "linux", name), os.path.join(program, name))
+        os.chmod(os.path.join(program, name), 0o755 if name.endswith(".sh") else 0o644)
     internal = os.path.join(program, "_internal")
     for path, folder in files:
         if not os.path.isfile(os.path.join(internal, folder, os.path.basename(path))):
@@ -375,7 +453,8 @@ def build(out, full):
     prune(internal, PRUNE_ALWAYS)
     before = folder_size(program)
     if not full:
-        gone = prune(internal, PRUNE)
+        gone = prune(internal, PRUNE if WINDOWS else PRUNE_LINUX)
+        gone += 0 if WINDOWS else drop_unneeded(internal)
         print(f"taken out after the build: {gone / 1e6:.1f} MB of Qt the app does not use (--full keeps it)")
     size, count = folder_size(program)
     print(f"built: {exe}")
@@ -383,6 +462,36 @@ def build(out, full):
     for megabytes, name in largest(program):
         print(f"  {megabytes:7.1f} MB  {name}")
     return exe
+
+
+def tar(out):
+    """The built folder as one .tar.gz (without what the program wrote into it), then the proof: unpacked into a fresh
+    folder it must find everything it needs. Returns the exit code of that check."""
+    program = os.path.join(out, "dist", NAME)
+    path = os.path.join(out, f"{NAME}-linux-{platform.machine()}.tar.gz")
+
+    def keep(info):
+        parts = info.name.split("/")
+        if len(parts) > 1 and parts[1] in USER_FOLDERS:
+            return None
+        info.uid = info.gid = 0
+        info.uname = info.gname = "root"
+        return info
+    with tarfile.open(path, "w:gz", compresslevel=9) as t:
+        t.add(program, NAME, filter=keep)
+    print(f"{path}: {os.path.getsize(path):,} bytes")
+    fresh = os.path.join(out, "tartest")
+    shutil.rmtree(fresh, ignore_errors=True)
+    with tarfile.open(path) as t:
+        t.extractall(fresh, filter="data")
+    done = subprocess.run([os.path.join(fresh, NAME, NAME), "--selfcheck"], timeout=180)
+    log = os.path.join(fresh, NAME, "logs", NAME + "-start.log")
+    if os.path.isfile(log):
+        with open(log, encoding="utf-8") as f:
+            print(f.read().rstrip())
+    shutil.rmtree(fresh, ignore_errors=True)
+    print("selfcheck of the unpacked program: exit", done.returncode)
+    return done.returncode
 
 
 _SHORTCUT_PS = r'''
@@ -411,9 +520,9 @@ foreach ($folder in $folders) {
 
 def shortcut(out, to, name, arguments):
     """Shortcuts to the built exe: on the Desktop and in the Start menu, or in the folder `to`."""
-    if os.name != "nt":
-        sys.exit("shortcuts are made on Windows only")
-    exe = os.path.join(out, "dist", NAME, NAME + ".exe")
+    if not WINDOWS:
+        sys.exit("shortcuts are made on Windows only; on Linux install.sh in the built folder makes a menu entry")
+    exe = os.path.join(out, "dist", NAME, PROGRAM)
     if not os.path.isfile(exe):
         sys.exit(f"{exe} is not there: build it first (run this script without --shortcut)")
     env = dict(os.environ, OPENHDS_LNK_EXE=exe, OPENHDS_LNK_NAME=name, OPENHDS_LNK_ARGS=arguments or "",
@@ -428,11 +537,12 @@ def shortcut(out, to, name, arguments):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build the desktop app as a Windows program (PyInstaller).")
+    parser = argparse.ArgumentParser(description="Build the desktop app as a program for this system (PyInstaller).")
     parser.add_argument("--out", default=DEFAULT_OUT, help="where build, work and dist go (default: exe_build beside the repository)")
     parser.add_argument("--full", action="store_true", help="keep the parts of Qt the app does not use (larger)")
     parser.add_argument("--shortcut", action="store_true",
                         help="do not build: make shortcuts to the built program on the Desktop and in the Start menu")
+    parser.add_argument("--tar", action="store_true", help="Linux: pack the built folder into a .tar.gz and check it")
     parser.add_argument("--to", metavar="DIR", help="with --shortcut: put the one shortcut into DIR instead")
     parser.add_argument("--shortcut-name", default=SHORTCUT_NAME, help=f"the shortcut's name (default: {SHORTCUT_NAME})")
     parser.add_argument("--shortcut-args", default="", help='what the shortcut passes to the program, e.g. "--sim"')
@@ -442,8 +552,10 @@ def main():
         return shortcut(out, args.to, args.shortcut_name, args.shortcut_args)
     if args.to:
         parser.error("--to goes with --shortcut")
+    if args.tar and WINDOWS:
+        parser.error("--tar is for Linux")
     build(out, args.full)
-    return 0
+    return tar(out) if args.tar else 0
 
 
 if __name__ == "__main__":

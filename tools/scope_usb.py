@@ -28,7 +28,7 @@ class Scope:
     def __init__(self):
         self.dev = usb.core.find(idVendor=VID, idProduct=PID, backend=libusb_package.get_libusb1_backend())
         if self.dev is None:
-            sys.exit("scope not found - plugged in, and WinUSB driver installed with Zadig?")
+            sys.exit("scope not found - plugged in, in PC-connection mode (on Windows: with the WinUSB driver, installed with Zadig)?")
         try:
             self.dev.set_configuration()
         except usb.core.USBError:

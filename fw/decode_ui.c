@@ -353,7 +353,7 @@ static void set_theme(unsigned n)                 /* 1..15: decode_task writes i
 
 static int style_full(void)                       /* (the lists are drawn in this layout by scope_lists.c: sm_draw, sm_draw_menu) */
 {
-    return FW_SET_STYLE == 1;
+    return sm_style() & STYLE_FULL;
 }
 
 static char *put_str(char *p, const char *s)
@@ -1602,6 +1602,8 @@ void decode_task(int arg)
 static RAM2 uint8_t ks_kb, ks_tap, ks_on;        /* the key the last sample saw (0x80: the key task has not), the one kept,
                                                     sampling on (scope mode, no strips: set by key_turn once a pass) */
 
+RAM2 uint8_t sm_since;                            /* scope_lists.c hold_tick's: here, where the area has a byte to spare */
+
 void key_sample(void)                             /* (a leaf: it runs at the bottom of the decode's deepest stack) */
 {
     uint32_t raw = FW_KEY_RAW;
@@ -2616,7 +2618,7 @@ FAR static int draw_ours(void *fb)
     }
     /* The multimeter's reading (step 38, meter.c): a line at the edge, above the decoder's; a stock message goes above
      * it. With a side list open the function and the reading left of the list; under a list of the full width none. */
-    if (!plot && FW_MODE == 0 && (!side || (side == 1 && FW_SET_STYLE != 1)) && meter_scope_draw(fb, y, side) && !side)
+    if (!plot && FW_MODE == 0 && (!side || (side == 1 && !(sm_style() & STYLE_FULL))) && meter_scope_draw(fb, y, side) && !side)
         y -= DY;
     return y;
 }
@@ -3006,7 +3008,7 @@ static void row_change(unsigned row, int dir)
         emit_uart();                              /* print the current result right away */
         break;
     case ROW_STYLE:
-        FW_SET_STYLE = !style_full();
+        FW_SET_STYLE = (uint8_t)(sm_style() ^ STYLE_FULL);
         break;
     case ROW_THEME:
         set_theme(theme_step(theme(), dir));     /* the built-in ones, then the own slots that hold a theme */
@@ -3622,9 +3624,14 @@ static int arg_num(const char **w, int digits)
  *   releases just the same. If it holds another key, that key is down on the panel right now and
  *   keeps its own release; only then no release follows, and the pacing stays set until a real
  *   arrow is released or the next `:DECode KEY` arrow clears it.
- * System (9) is refused: its menu holds the factory reset, and its long press arms an update. */
+ * System (9) is refused: its menu holds the factory reset, and its long press arms an update.
+ * 106, 107 and 117 are CH, Hori and Trigger held down (step 68): the key opens its list. */
 static void remote_deliver(int n)
 {
+    if (n > 100) {
+        n -= 100;
+        sm_hold_next(n);
+    }
     if (n >= KEY_UP && n <= KEY_RIGHT) {
         FW_KEY_HOLD_MS = 0;
         FW_KEY_SLOT = 100;
@@ -3649,7 +3656,7 @@ static void remote_deliver(int n)
 static void remote_key(const char *w)
 {
     int n = arg_num(&w, 3);
-    if (*w || n < 1 || n > 18 || n == 9)
+    if (*w || n < 1 || n == 9 || (n > 18 && n != 106 && n != 107 && n != 117))
         return;
     if (!strip_key(n))
         remote_deliver(n);

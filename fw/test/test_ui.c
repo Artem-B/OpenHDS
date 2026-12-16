@@ -101,7 +101,9 @@ static char drawn[MAXD][64];                             /* text of the last fra
 static int drawn_x[MAXD], drawn_y[MAXD];                 /* ... and where */
 /* Two spare bytes of the stock settings structure (0x20001E4C / 0x20001E4D): the stock firmware
  * saves and loads them with the whole structure (1:/system/table.bin) and never looks at them. */
-static uint8_t f_set_theme, f_set_style;
+static uint8_t f_set_theme;
+#define LF 2u                                            /* the style byte with Menu keys = List first (step 68): what every section before 68 was written for */
+static uint8_t f_set_style = LF;
 #define FW_SET_THEME       (f_set_theme)
 #define FW_SET_STYLE       (f_set_style)
 static unsigned delay_total;                             /* ms asked of fw_delay_ms */
@@ -2560,7 +2562,7 @@ static void svc_open(unsigned row)                       /* the Service list on 
         tap(9);
     while (S.menu.sel)
         tap(11);
-    for (int k = 0; k < 9; k++)
+    for (int k = 0; k < SY_SERVICE; k++)
         tap(12);
     tap(14);
     for (unsigned k = 0; k < row; k++)
@@ -2964,6 +2966,7 @@ static void section53(void);
 static void section54(void);
 static void section55(void);
 static void section58(void);
+static void section68(void);
 static void section59(void);
 static int report_of(const char *path, int strips);
 
@@ -3383,9 +3386,9 @@ int main(int argc, char **argv)
     S.menu.flags = MENU_OPEN;
     CHECK(!strcmp(row_value(9), "Side"), "Menu style reads %s", row_value(9));
     DECODE_MENU.change(9, 1);
-    CHECK(f_set_style == 1 && S.menu.flags == MENU_OPEN && !strcmp(row_value(9), "Full"), "Menu style +1: byte %u, flags %02X", f_set_style, S.menu.flags);
+    CHECK(f_set_style == (LF | 1) && S.menu.flags == MENU_OPEN && !strcmp(row_value(9), "Full"), "Menu style +1: byte %u, flags %02X", f_set_style, S.menu.flags);
     DECODE_MENU.change(9, -1);
-    CHECK(f_set_style == 0 && S.menu.flags == MENU_OPEN, "Menu style back: byte %u", f_set_style);
+    CHECK(f_set_style == LF && S.menu.flags == MENU_OPEN, "Menu style back: byte %u", f_set_style);
     set_mode(M_MATH);
     CHECK(!strcmp(row_value(2), "-") && !strcmp(row_value(3), "1-2"), "analysis rows read %s / %s", row_value(2), row_value(3));
     DECODE_MENU.change(3, 1);
@@ -3409,7 +3412,8 @@ int main(int argc, char **argv)
     S.logging = S.uart = 0;
     log_toggled();
     S.menu.flags = 0;
-    f_set_theme = f_set_style = f_set_menus = 0;
+    f_set_theme = f_set_menus = 0;
+        f_set_style = LF;
     S.baud = S.fmt = S.aopt = 0;                         /* the loop above stepped through everything */
     L.open = 0;                                          /* ... the row that opens the packet log too (section 34) */
     S.menu.sel = S.menu.top = 0;
@@ -3445,14 +3449,14 @@ int main(int argc, char **argv)
         overlay_flush(fb);
         CHECK(!any_drawn("1/2 RDM") && any_drawn("DECODE") && any_drawn("Source") && n_flush == 1, "list open: the list expected");
         S.menu.flags = MENU_OPEN;
-        f_set_style = 1;                                 /* the layout is the remembered one; the state has no bit for it */
+        f_set_style = LF | 1;                                 /* the layout is the remembered one; the state has no bit for it */
         S.menu.sel = 9;
         S.menu.top = 2;
         memset(fb, 0xEE, 38400);
         counters_reset();
         overlay_flush(fb);
         CHECK(any_drawn("Menu style") && canaries_ok() && fb_pixel(fb, 8, 100) == 8 && S.menu.flags == MENU_OPEN, "full layout: flags %02X", S.menu.flags);
-        f_set_style = 0;
+        f_set_style = LF;
         f_menu_visible = 0;                              /* hidden by the menu timer */
         counters_reset();
         overlay_flush(fb);
@@ -4046,11 +4050,11 @@ int main(int argc, char **argv)
             for (unsigned sel = 0; sel < DECODE_MENU.nrows; sel++)
                 for (int full = 0; full < 2; full++) {
                     S.menu = (menu_state_t){MENU_OPEN, (uint8_t)sel, (uint8_t)(sel > 7 ? sel - 7 : 0)};
-                    f_set_style = (uint8_t)full;
+                    f_set_style = (uint8_t)(LF | full);
                     overlay_flush(fb);
                 }
             S.menu.flags = 0;
-            f_set_style = 0;
+            f_set_style = LF;
         }
     CHECK(canaries_ok(), "something wrote outside the framebuffer");
     set_mode(P_DMX);
@@ -4762,7 +4766,7 @@ int main(int argc, char **argv)
                 int same = 1;
                 memset(&S, 0xA5, sizeof S);
                 f_set_theme = (uint8_t)t;
-                f_set_style = 0;
+                f_set_style = LF;
                 f_mode = (uint8_t)mode;
                 counters_reset();
                 decode_task(2);
@@ -4779,7 +4783,7 @@ int main(int argc, char **argv)
         f_key_stuck = 0;
         enter_safe();                                    /* never in safe mode */
         f_set_theme = 2;
-        f_set_style = 1;
+        f_set_style = LF | 1;
         counters_reset();
         decode_task(2);
         decode_task(2);
@@ -4792,7 +4796,8 @@ int main(int argc, char **argv)
         CHECK(!n_fpga_writes && S.magic == MAGIC_SAFE_REBOOT, "safe mode, restart pending: %u FPGA writes", n_fpga_writes);
         memset(&S, 0, sizeof S);
         f_ms = 900000;
-        f_set_theme = f_set_style = 0;
+        f_set_theme = 0;
+        f_set_style = LF;
         decode_menu_enter(0);
         counters_reset();                                /* the stock palette is the firmware's own business */
         decode_task(2);
@@ -4863,7 +4868,7 @@ int main(int argc, char **argv)
         /* Menu style is remembered in the same way */
         CHECK(!strcmp(row_value(9), "Side"), "Menu style reads %s", row_value(9));
         DECODE_MENU.change(9, 1);
-        CHECK(f_set_style == 1 && !strcmp(row_value(9), "Full"), "Menu style +1: byte %u, reads %s", f_set_style, row_value(9));
+        CHECK(f_set_style == (LF | 1) && !strcmp(row_value(9), "Full"), "Menu style +1: byte %u, reads %s", f_set_style, row_value(9));
         memset(&S, 0, sizeof S);                         /* our block is lost (restart, new build) */
         decode_menu_enter(0);
         CHECK(!strcmp(row_value(9), "Full"), "Menu style after the state block was cleared: %s", row_value(9));
@@ -4871,8 +4876,8 @@ int main(int argc, char **argv)
         frame(ys, &p0, &p1, &solid);
         CHECK(fb_pixel(fb, 8, 100) == 8 && fb_pixel(fb, 20, 100) != 0xE && any_drawn("DECODE"), "the list is not drawn full width after that");
         DECODE_MENU.change(9, -1);
-        CHECK(f_set_style == 0 && !strcmp(row_value(9), "Side"), "Menu style -1: byte %u", f_set_style);
-        static const uint8_t odd[] = {2, 0x80, 0xFF};    /* a byte that is neither: side */
+        CHECK(f_set_style == LF && !strcmp(row_value(9), "Side"), "Menu style -1: byte %u", f_set_style);
+        static const uint8_t odd[] = {4, 0x80, 0xFF};    /* a byte that is none of the four: side */
         for (unsigned i = 0; i < sizeof odd; i++) {
             f_set_style = odd[i];
             frame(ys, &p0, &p1, &solid);
@@ -4880,7 +4885,7 @@ int main(int argc, char **argv)
         }
         DECODE_MENU.change(9, 1);
         CHECK(f_set_style == 1, "Menu style +1 from a byte that is neither: %u", f_set_style);
-        f_set_style = 0;
+        f_set_style = LF;
         soft_key(3);
     }
 
@@ -5662,7 +5667,7 @@ int main(int argc, char **argv)
         CHECK(n_keys == 0 && !n_soft_wake && f_menu_visible == 0 && !n_bar_frames, "list closed: soft keys woke the stock bar (%u calls, %u wakes)", n_keys, n_soft_wake);
         /* step 62 (issues 8 and 9; the keys as the user chose them 2026-12-14): with no list open F1 gives the arrows to
          * the time base, F2 steps the cursor type (off, CH1 voltage, CH2 voltage, time), F3 says which cursor the arrows
-         * move (A, B, A+B) and F4 is the single-shot trigger. OWON's own focus byte and cursor state are set, so the
+         * move (A, B, A+B) and F4 steps the trigger sweep (step 67; first it was Single and back). OWON's own focus byte and cursor state are set, so the
          * arrows then do what they do after the stock keys; the four names go on the bottom edge line for 3 s. */
         {
             ch_on[0] = ch_on[1] = 1;
@@ -5713,13 +5718,18 @@ int main(int argc, char **argv)
             ch_on[0] = 1;
             f_cur_type = 3;
             f_cur_mode = 2;
-            f_trig[3] = 1;                               /* the sweep at Normal: F4 makes it Single and arms a capture (the stock setter) */
+            /* step 67 (issue 8): F4 steps the sweep as the Trigger list's Sweep row does: Auto, Normal, Single (the stock
+             * setter arms a capture), Auto; one setter call a press */
+            f_trig[3] = 0;
             calls[0] = 0;
             menu_pass(4, 30);
-            CHECK(f_trig[3] == 2 && drawn_is("Trg Single") && strstr(calls, "sweep(SING)"), "62.7 F4: sweep %u, calls '%s'", f_trig[3], calls);
+            CHECK(f_trig[3] == 1 && drawn_is("Trg Normal") && strstr(calls, "sweep(NORM)") && !strstr(calls, "sweep(SING)"), "67.1 F4 at Auto: sweep %u, calls '%s'", f_trig[3], calls);
             calls[0] = 0;
-            menu_pass(4, 30);                            /* at Single: back to Auto */
-            CHECK(f_trig[3] == 0 && drawn_is("Trg Auto") && strstr(calls, "sweep(AUT)"), "62.7 F4 again: sweep %u, calls '%s'", f_trig[3], calls);
+            menu_pass(4, 30);
+            CHECK(f_trig[3] == 2 && drawn_is("Trg Single") && strstr(calls, "sweep(SING)"), "67.1 F4 at Normal: sweep %u, calls '%s'", f_trig[3], calls);
+            calls[0] = 0;
+            menu_pass(4, 30);
+            CHECK(f_trig[3] == 0 && drawn_is("Trg Auto") && strstr(calls, "sweep(AUT)"), "67.1 F4 at Single: sweep %u, calls '%s'", f_trig[3], calls);
             f_stopped = 0;
             f_set_menus = 1;                             /* Menus = Stock: the soft keys are OWON's */
             f_focus = 0;
@@ -5925,7 +5935,7 @@ int main(int argc, char **argv)
         ch_on[0] = 0;
         S.status = ST_NO_LEVELS;                         /* a status line that would be on screen */
         for (int full = 0; full < 2; full++) {
-            f_set_style = (uint8_t)full;
+            f_set_style = (uint8_t)(LF | full);
             memset(fb, 0xEE, 38400);
             counters_reset();
             overlay_flush(fb);
@@ -5941,7 +5951,7 @@ int main(int argc, char **argv)
                   title_drawn(), grey, white);
             CHECK(sm_shown(&S.menu) == SM_CHANNEL, "layout %d: the list id was lost (flags %02X)", full, S.menu.flags);
         }
-        f_set_style = 0;
+        f_set_style = LF;
         ch_on[0] = 1;
         S.status = ST_NONE;
         menu_pass(8, 30);
@@ -6124,7 +6134,7 @@ int main(int argc, char **argv)
         memset(&S, 0, sizeof S);
         f_ms = 900000;
         decode_menu_enter(0);
-        f_set_style = 0;
+        f_set_style = LF;
         ch_unit[0] = ch_unit[1] = 0;
         f_tb_idx = 19;
         f_meas_panel_v = 0;
@@ -7481,7 +7491,7 @@ int main(int argc, char **argv)
         menu_pass(14, 30);                               /* the panel row in XY mode: greyed, selected, with its notice */
         for (int full = 0; full < 2; full++) {
             int x0 = full ? 8 : 140, dim = 0;
-            f_set_style = (uint8_t)full;
+            f_set_style = (uint8_t)(LF | full);
             memset(fb, 0xEE, 38400);
             counters_reset();
             overlay_flush(fb);
@@ -7500,7 +7510,7 @@ int main(int argc, char **argv)
         S.menu.top = 1;
         for (int full = 0; full < 2; full++) {
             int x0 = full ? 8 : 140;
-            f_set_style = (uint8_t)full;
+            f_set_style = (uint8_t)(LF | full);
             memset(fb, 0xEE, 38400);
             counters_reset();
             overlay_flush(fb);
@@ -7508,7 +7518,7 @@ int main(int argc, char **argv)
                   any_drawn("Recall setup") && !any_drawn("Decode menu") && !note_drawn()[0], "Save, layout %d: title '%s'", full, title_drawn());
             CHECK(fb_pixel(fb, x0 + 4, 40 + 18 * 7 + 9) == 3, "Save, layout %d: the selected row has no fill", full);
         }
-        f_set_style = 0;
+        f_set_style = LF;
         menu_pass(8, 30);
         CHECK(!n_popup_frames, "drawing: %u frames with a popup under a list", n_popup_frames);
 
@@ -7534,7 +7544,8 @@ int main(int argc, char **argv)
         f_ms = 2000000;
         decode_menu_enter(0);
         menus_reset();
-        f_set_theme = f_set_style = f_set_menus = 0;
+        f_set_theme = f_set_menus = 0;
+        f_set_style = LF;
         f_usb_hid = 1;
         f_bright = 5;
         f_backlight = 3;
@@ -7547,7 +7558,7 @@ int main(int argc, char **argv)
         CHECK(sm_shown(&S.menu) == SM_SYSTEM && n_keys == 1 && last_key == 9 && f_menu_cur == 5 && f_menu_visible == 0 && !n_sys_bar_frames && f_focus == 0xEE,
               "System: list %d, %u stock calls, menu %u visible %u, %u frames with the stock bar, focus %02X", sm_shown(&S.menu), n_keys, f_menu_cur,
               f_menu_visible, n_sys_bar_frames, f_focus);
-        CHECK(!strcmp(title_drawn(), "SYSTEM") && drawn_is("1/13") && any_drawn("Brightness") && any_drawn("Menus") && !any_drawn("Service") && !list_open(),
+        CHECK(!strcmp(title_drawn(), "SYSTEM") && drawn_is("1/14") && any_drawn("Brightness") && any_drawn("Menu keys") && any_drawn("Theme") && !any_drawn("Service") && !list_open(),
               "System list not drawn: title '%s'", title_drawn());
         tap(9);                                          /* again: closed, as the stock key hides its bar */
         CHECK(!sm_shown(&S.menu) && !(S.menu.flags & (MENU_OPEN | SM_BITS)) && f_menu_visible == 0 && n_keys == 2 && !title_drawn()[0] && !n_sys_bar_frames,
@@ -7592,14 +7603,14 @@ int main(int argc, char **argv)
         CALLS("", "the keys of the System list called '%s'", calls);
 
         /* 26b. the rows: every label, the values in every state, and that they fit the side panel */
-        static const char *const y_lab[] = {"Brightness", "Backlight", "Menu time", "Shutdown time", "USB", "Menu style", "Theme", "Menus", "About", "Service",
+        static const char *const y_lab[] = {"Brightness", "Backlight", "Menu time", "Shutdown time", "USB", "Menu keys", "Menu style", "Theme", "Menus", "About", "Service",
                                             "Meter screen"};
-        static const char *const y_def[] = {"60%", "Unlimited", "10s", "Unlimited", "HID: commands", "Side", "Stock", "List", ">", ">", "Stock"};
-        CHECK(y->nrows == 13 && !strcmp(y->title, "SYSTEM") && ab->nrows == 7 && !strcmp(ab->title, "ABOUT") && sv->nrows == 4 && !strcmp(sv->title, "SERVICE"),
+        static const char *const y_def[] = {"60%", "Unlimited", "10s", "Unlimited", "HID: commands", "List first", "Side", "Stock", "List", ">", ">", "Stock"};
+        CHECK(y->nrows == 14 && !strcmp(y->title, "SYSTEM") && ab->nrows == 7 && !strcmp(ab->title, "ABOUT") && sv->nrows == 4 && !strcmp(sv->title, "SERVICE"),
               "list sizes %u %u %u", y->nrows, ab->nrows, sv->nrows);
-        for (unsigned r = 0; r < 11 && r < y->nrows; r++)    /* (these sections run with Meter screen = Stock: section 28 has the row) */
+        for (unsigned r = 0; r < 12 && r < y->nrows; r++)    /* (these sections run with Meter screen = Stock: section 28 has the row) */
             CHECK(!strcmp(y->label(r), y_lab[r]) && !strcmp(lv(y, r), y_def[r]) && fits_side(y, r), "System row %u is '%s' = '%s'", r, y->label(r), lv(y, r));
-        CHECK(!y->label(13)[0] && !lv(y, 13)[0], "a row past the end of the System list: '%s' '%s'", y->label(13), lv(y, 13));   /* (row 11, "Screen memory": section 29) */
+        CHECK(!y->label(14)[0] && !lv(y, 14)[0], "a row past the end of the System list: '%s' '%s'", y->label(14), lv(y, 14));   /* (row 11, "Screen memory": section 29) */
         static const char *const pct[] = {"10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"};
         static const char *const bl[] = {"30s", "60s", "120s", "Unlimited"}, *const mt[] = {"5s", "10s", "20s", "30s", "60s"};
         static const char *const sd[] = {"10 min", "30 min", "60 min", "Unlimited"};
@@ -7620,17 +7631,18 @@ int main(int argc, char **argv)
         f_usb_hid = 7;
         CHECK(!strcmp(lv(y, 4), "MSC: no commands"), "USB byte 7 reads '%s' (stock: anything but 1 is the drive)", lv(y, 4));
         f_usb_hid = 1;
-        f_set_style = 1;
+        f_set_style = LF | 1;
         f_set_menus = 1;
-        CHECK(!strcmp(lv(y, 5), "Full") && !strcmp(lv(y, 7), "Stock"), "style / menus read '%s' / '%s'", lv(y, 5), lv(y, 7));
-        f_set_style = f_set_menus = 0;
+        CHECK(!strcmp(lv(y, 6), "Full") && !strcmp(lv(y, 8), "Stock"), "style / menus read '%s' / '%s'", lv(y, 6), lv(y, 8));
+        f_set_menus = 0;
+        f_set_style = LF;
         for (unsigned t = 0; t < THEME_COUNT; t++) {     /* (8..15: own slots, bit 5 of the byte; empty here, "Own n") */
             f_set_theme = 0;
             theme_set(t);
-            CHECK(!strcmp(lv(y, 6), theme_name(t)) && fits_side(y, 6), "theme %u reads '%s'", t, lv(y, 6));
+            CHECK(!strcmp(lv(y, 7), theme_name(t)) && fits_side(y, 7), "theme %u reads '%s'", t, lv(y, 7));
         }
         f_set_theme = 0x80;
-        CHECK(!strcmp(lv(y, 6), "Stock"), "a theme byte that is none reads '%s'", lv(y, 6));
+        CHECK(!strcmp(lv(y, 7), "Stock"), "a theme byte that is none reads '%s'", lv(y, 7));
         f_set_theme = 0;
 
         /* 26c. the changes: the byte, then the stock routine, within the stock limits */
@@ -7691,28 +7703,28 @@ int main(int argc, char **argv)
         CHECK(f_shutdown == 1, "Shutdown time from a bad byte: %u", f_shutdown);
         f_shutdown = 3;
         calls[0] = 0;
-        y->change(5, 1);                                 /* our own three: the bytes the Decode list has too */
-        CHECK(f_set_style == 1 && !strcmp(row_value(9), "Full"), "Menu style right: %u, the Decode list reads %s", f_set_style, row_value(9));
-        y->change(5, -1);
-        CHECK(f_set_style == 0, "Menu style left: %u", f_set_style);
+        y->change(6, 1);                                 /* our own three: the bytes the Decode list has too */
+        CHECK(f_set_style == (LF | 1) && !strcmp(row_value(9), "Full"), "Menu style right: %u, the Decode list reads %s", f_set_style, row_value(9));
+        y->change(6, -1);
+        CHECK(f_set_style == LF, "Menu style left: %u", f_set_style);
         n_pal = 0;
-        y->change(6, 1);
+        y->change(7, 1);
         CHECK(f_set_theme == 1 && !n_pal, "Theme right: %u, %u palette writes", f_set_theme, n_pal);
-        y->change(6, -1);
+        y->change(7, -1);
         CHECK(f_set_theme == 0 && n_pal == 13, "Theme back to Stock: %u, %u palette writes (the stock colours, once)", f_set_theme, n_pal);
-        y->change(6, -1);
+        y->change(7, -1);
         CHECK(f_set_theme == THEME_BUILTIN - 1, "Theme left from Stock (no own themes): %u", f_set_theme);
-        y->change(6, 1);
+        y->change(7, 1);
         CHECK(f_set_theme == 0, "Theme wraps: %u", f_set_theme);
-        y->change(8, 1);                                 /* the two rows that lead on do nothing through the plain change routine */
-        y->change(9, 1);
-        y->change(8, -1);
+        y->change(9, 1);                                 /* the two rows that lead on do nothing through the plain change routine */
+        y->change(10, 1);
         y->change(9, -1);
+        y->change(10, -1);
         CALLS("", "our own rows called '%s'", calls);
         CHECK(sm_shown(&S.menu) == 0, "a list opened by the change routine");
         menus_reset();                                   /* Menus = Stock from here: the System list stays, with its way back on screen */
         tap(9);
-        for (int k = 0; k < 7; k++)
+        for (int k = 0; k < SY_MENUS; k++)
             tap(12);
         tap(14);
         CHECK(f_set_menus == 1 && sm_shown(&S.menu) == SM_SYSTEM && !strcmp(title_drawn(), "SYSTEM") && !n_sys_bar_frames, "Menus -> Stock: byte %u, list %d", f_set_menus,
@@ -7768,7 +7780,7 @@ int main(int argc, char **argv)
         calls[0] = 0;
 
         /* 26d. About: the stock four lines, our build, the language, the time since switching on */
-        for (int k = 0; k < 8; k++)
+        for (int k = 0; k < SY_ABOUT; k++)
             tap(12);
         keyset(13);                                      /* (left does not open it) */
         CHECK(sm_shown(&S.menu) == SM_SYSTEM, "left on About: list %d", sm_shown(&S.menu));
@@ -7808,7 +7820,7 @@ int main(int argc, char **argv)
         CHECK(sm_shown(&S.menu) == SM_ABOUT && n_keys == 0 && !note_drawn()[0], "arrows in About: list %d, %u stock calls", sm_shown(&S.menu), n_keys);
         CALLS("", "About called '%s'", calls);
         tap(8);                                          /* Back: the System list again, on the row it came from */
-        CHECK(sm_shown(&S.menu) == SM_SYSTEM && S.menu.sel == 8 && S.menu.top == 1 && drawn_is("9/13") && any_drawn("About") && !any_drawn("Service"),
+        CHECK(sm_shown(&S.menu) == SM_SYSTEM && S.menu.sel == 9 && S.menu.top == 2 && drawn_is("10/14") && any_drawn("About") && !any_drawn("Service"),
               "Back from About: list %d, sel %u, top %u", sm_shown(&S.menu), S.menu.sel, S.menu.top);
         tap(14);
         tap(9);                                          /* the list's own key closes everything */
@@ -7823,7 +7835,7 @@ int main(int argc, char **argv)
                                             "Press right again to calibrate", "Press right again to arm the upgrade"};
         CHECK(sm_shown(&S.menu) == SM_SERVICE && !strcmp(title_drawn(), "SERVICE") && drawn_is("1/4") && S.menu.sel == 0 && !note_drawn()[0] && !n_sys_bar_frames,
               "Service: list %d, title '%s'", sm_shown(&S.menu), title_drawn());
-        CHECK(f_set_style == 0 && fb_pixel(model_fb, 8, 100) == 8 && fb_pixel(model_fb, 140, 100) != 8, "the Service list is not full width: %d", fb_pixel(model_fb, 8, 100));
+        CHECK(f_set_style == LF && fb_pixel(model_fb, 8, 100) == 8 && fb_pixel(model_fb, 140, 100) != 8, "the Service list is not full width: %d", fb_pixel(model_fb, 8, 100));
         for (unsigned r = 0; r < 4 && r < sv->nrows; r++) {
             CHECK(!strcmp(sv->label(r), sv_lab[r]) && !strcmp(lv(sv, r), ">") && 7 * (strlen(sv_lab[r]) + 1) + 8 <= 294 && any_drawn(sv_lab[r]),
                   "Service row %u is '%s' = '%s'", r, sv->label(r), lv(sv, r));
@@ -7983,7 +7995,7 @@ int main(int argc, char **argv)
         tap(14);
         wait_ms(420);
         tap(8);                                          /* Back on an armed row: the System list, on "Service"; nothing else */
-        CHECK(sm_shown(&S.menu) == SM_SYSTEM && S.menu.sel == 9 && S.menu.top == 2 && !note_drawn()[0] && drawn_is("10/13"), "Back from an armed row: list %d, sel %u, top %u",
+        CHECK(sm_shown(&S.menu) == SM_SYSTEM && S.menu.sel == 10 && S.menu.top == 3 && !note_drawn()[0] && drawn_is("11/14"), "Back from an armed row: list %d, sel %u, top %u",
               sm_shown(&S.menu), S.menu.sel, S.menu.top);
         QUIET("Back from an armed row did something: confirm %02X, '%s'", f_confirm, calls);
         tap(14);
@@ -8295,7 +8307,7 @@ int main(int argc, char **argv)
         keyset(14);                                      /* the USB row with its notice */
         for (int full = 0; full < 2; full++) {
             int x0 = full ? 8 : 140;
-            f_set_style = (uint8_t)full;
+            f_set_style = (uint8_t)(LF | full);
             memset(fb, 0xEE, 38400);
             counters_reset();
             overlay_flush(fb);
@@ -8308,14 +8320,14 @@ int main(int argc, char **argv)
         svc_open(3);
         tap(14);
         for (int full = 0; full < 2; full++) {           /* Service: full width in both */
-            f_set_style = (uint8_t)full;
+            f_set_style = (uint8_t)(LF | full);
             memset(fb, 0xEE, 38400);
             counters_reset();
             overlay_flush(fb);
             CHECK(canaries_ok() && n_flush == 1 && fb_pixel(fb, 8, 100) == 8 && fb_pixel(fb, 7, 100) == 0xE && fb_pixel(fb, 9, 30) == 5 && !strcmp(note_drawn(), again[3]),
                   "Service, style %d: panel edge %d, notice '%s'", full, fb_pixel(fb, 8, 100), note_drawn());
         }
-        f_set_style = 0;
+        f_set_style = LF;
         tap(9);
         CHECK(!n_popup_frames && !f_confirm && !n_update, "drawing: something happened (%u arms)", n_update);
         menus_reset();
@@ -8366,22 +8378,22 @@ int main(int argc, char **argv)
         sys_pass(30);
         CHECK(ch_pos[0] == 1 && n_keys == 1 && !f_popup_on && !f_popup_ms && P.mode == 1 && P.id == 0x20, "up: position %d, stock popup %u (%u ms), ours %u/%02X", ch_pos[0],
               f_popup_on, (unsigned)f_popup_ms, P.mode, P.id);
-        CHECK(drawn_is("Vertical Position 0.04 div") && y_of("Vertical Position") == YB && n_draws == 1 && drawn_col[0] == 1 && drawn_x[0] == 8 && !n_centre_drawn &&
-              n_frames_shown == 1, "up: '%s' at %d, %u frames with the stock popup", drawn[0], y_of("Vertical Position"), n_centre_drawn);
+        CHECK(drawn_is("CH1  ^v Position 0.04 div   <> V/div 1.00V") && y_of("CH1  ^v") == YB && n_draws == 1 && drawn_col[0] == 1 && drawn_x[0] == 8 && !n_centre_drawn &&
+              n_frames_shown == 1, "up: '%s' at %d, %u frames with the stock popup", drawn[0], y_of("CH1  ^v"), n_centre_drawn);
         n = frame(ys, &p0, &p1, &solid);                 /* the backing of our own status line: rows 173..186 */
         CHECK(n == 1 && ys[0] == YB && p0 == (YB - 1) && p1 == (YB + 12) && solid && fb_pixel(fb, 4, YB + 6) == 2 && fb_pixel(fb, 315, YB + 6) == 2 && fb_pixel(fb, 3, YB + 6) == 0xE &&
               fb_pixel(fb, 316, 180) == 0xE && canaries_ok(), "the message line: %u lines, backing %d..%d", n, p0, p1);
         phys_key = 0;
         wait_ms(870);                                    /* a value popup stays 1 s */
-        CHECK(P.mode == 1 && any_drawn("Vertical Position"), "0.9 s after the step the message is gone");
+        CHECK(P.mode == 1 && any_drawn("CH1  ^v Position"), "0.9 s after the step the message is gone");
         n_redraws = 0;
         wait_ms(180);
         CHECK(!P.mode && !n_draws && n_redraws >= 1 && !f_popup_on, "1.1 s after the step: mode %u, %u texts, %u redraws", P.mode, n_draws, n_redraws);
         static const struct { uint8_t focus, key, id; const char *text; } arrows[] = {
-            {1, 11, 0x20, "Vertical Position 0.08 div"}, {1, 12, 0x20, "Vertical Position 0.04 div"}, {1, 13, 0x21, "Vertical Scale 2.00V"},
-            {1, 14, 0x21, "Vertical Scale 1.00V"}, {3, 11, 0x23, "Horizontal Time Base 100us"}, {3, 12, 0x23, "Horizontal Time Base 1.0ms"},
-            {3, 13, 0x22, "Horizontal Position 4.00us"}, {3, 14, 0x22, "Horizontal Position 0.00us"}, {0, 11, 0x24, "Trigger level 40mV"},
-            {0, 12, 0x24, "Trigger level 0mV"}};
+            {1, 11, 0x20, "CH1  ^v Position 0.08 div   <> V/div 1.00V"}, {1, 12, 0x20, "CH1  ^v Position 0.04 div   <> V/div 1.00V"}, {1, 13, 0x21, "CH1  ^v Position 0.04 div   <> V/div 2.00V"},
+            {1, 14, 0x21, "CH1  ^v Position 0.04 div   <> V/div 1.00V"}, {3, 11, 0x23, "^v Timebase 100us   <> Position 0.00us"}, {3, 12, 0x23, "^v Timebase 1.0ms   <> Position 0.00us"},
+            {3, 13, 0x22, "^v Timebase 1.0ms   <> Position 4.00us"}, {3, 14, 0x22, "^v Timebase 1.0ms   <> Position 0.00us"}, {0, 11, 0x24, "^v Trigger level 40mV"},
+            {0, 12, 0x24, "^v Trigger level 0mV"}};
         for (unsigned i = 0; i < sizeof arrows / sizeof arrows[0]; i++) {
             f_focus = arrows[i].focus;
             tap(arrows[i].key);
@@ -8408,10 +8420,10 @@ int main(int argc, char **argv)
         ch_on[0] = ch_on[1] = 1;
         ch_pos[1] = 50;                                  /* the value is that of the selected channel (CH2 here) */
         tap(11);
-        CHECK(ch_pos[1] == 51 && drawn_is("Vertical Position 2.04 div"), "position of CH2: %d, '%s'", ch_pos[1], drawn[0]);
+        CHECK(ch_pos[1] == 51 && drawn_is("CH2  ^v Position 2.04 div   <> V/div 1.00V"), "position of CH2: %d, '%s'", ch_pos[1], drawn[0]);
         ch_vidx[1] = 12;
         tap(14);
-        CHECK(drawn_is("Vertical Scale 2.00V"), "V/div of CH2: '%s'", drawn[0]);
+        CHECK(any_drawn("CH2  ^v Position 2.04 div   <> V/div 2.00V"), "V/div of CH2: '%s'", drawn[0]);
         f_sel_ch = 0;
         ch_vidx[1] = 10;
         ch_pos[0] = ch_pos[1] = 0;
@@ -8419,16 +8431,16 @@ int main(int argc, char **argv)
         phys_key = 11;                                   /* a held arrow: the line stays and follows the value */
         for (int k = 0; k < 70; k++) {
             sys_pass(30);
-            CHECK(any_drawn("Vertical Position ") && n_draws == 1 && !f_popup_on, "held arrow, pass %d: '%s'", k, drawn[0]);
+            CHECK(any_drawn("CH1  ^v Position ") && n_draws == 1 && !f_popup_on, "held arrow, pass %d: '%s'", k, drawn[0]);
         }
         phys_key = 0;
         sys_pass(30);
-        char want[40];
-        snprintf(want, sizeof want, "Vertical Position %d.%02d div", ch_pos[0] * 4 / 100, ch_pos[0] * 4 % 100);
+        char want[60];
+        snprintf(want, sizeof want, "CH1  ^v Position %d.%02d div   <> V/div 1.00V", ch_pos[0] * 4 / 100, ch_pos[0] * 4 % 100);
         CHECK(ch_pos[0] > 20 && drawn_is(want), "held arrow: position %d, line '%s'", ch_pos[0], drawn[0]);
         f_menu_cur = 1;                                  /* up + down together: position 0, its value popup */
         tap(20);
-        CHECK(ch_pos[0] == 0 && P.id == 0x20 && drawn_is("Vertical Position 0.00 div"), "the chord: position %d, '%s'", ch_pos[0], drawn[0]);
+        CHECK(ch_pos[0] == 0 && P.id == 0x20 && drawn_is("CH1  ^v Position 0.00 div   <> V/div 1.00V"), "the chord: position %d, '%s'", ch_pos[0], drawn[0]);
         CHECK(!n_centre_drawn && !n_centre_shown && n_frames_shown == n_frames, "arrows: %u frames with the stock popup drawn, %u of %u frames shown", n_centre_drawn,
               n_frames_shown, n_frames);
         msg_off();
@@ -8509,7 +8521,7 @@ int main(int argc, char **argv)
         static const struct { uint8_t id; const char *text; } msgs[] = {
             {0, "Limit Reached"}, {8, "Saving waveform..."}, {10, "Image saved"}, {0x0B, "Save failed"}, {0x0C, "Recall failed"}, {0x0D, "Recall successful"},
             {0x0E, "No saved waveform"}, {0x0F, "No saved setting"}, {0x10, "Operation is restricted in stop state"}, {0x14, "XY Mode"}, {0x15, "Channel 1 is off"},
-            {0x16, "Channel 2 is off"}, {0x17, "<> V/div   ^v Position"}, {0x18, "<> Position   ^v Timebase"}, {0x19, "^v Trigger level"},
+            {0x16, "Channel 2 is off"}, {0x17, "CH1  Position 0.00 div   V/div 1.00V"}, {0x18, "Timebase 1.0ms   Position 0.00us"}, {0x19, "Trigger level 0mV"},
             {0x1C, "Restart the machine to start the upgrade"}, {0x1D, "XY mode is on, measurement is disabled"}, {0x25, "Sucess"}, {0x26, "Sucess"}, {0x27, "Sucess"}};
         for (unsigned i = 0; i < sizeof msgs / sizeof msgs[0]; i++) {
             msg_off();
@@ -8526,7 +8538,7 @@ int main(int argc, char **argv)
         f_popup_set(0x23);
         decode_task(2);
         display_pass();
-        CHECK(n_draws == 1 && strlen(drawn[0]) == 47 && !strncmp(drawn[0], "Horizontal Time Base 0123456789", 31), "a long value: %u characters", (unsigned)strlen(drawn[0]));
+        CHECK(n_draws == 1 && strlen(drawn[0]) == 55 && !strncmp(drawn[0], "Timebase 0123456789", 19), "a long value: %u characters", (unsigned)strlen(drawn[0]));
         tb_text[19] = keep_tb;
         static const uint8_t stays[] = {1, 2, 3, 4, 5, 6, 7, 9, 0x11, 0x12, 0x13, 0x1A, 0x1B, 0x1E, 0x1F, 0x28, 0x30, 0xFF};
         for (unsigned i = 0; i < sizeof stays; i++) {    /* confirmations, what the guarded actions report, About, and what we do not know */
@@ -8634,7 +8646,7 @@ int main(int argc, char **argv)
         tap(17);
         n_centre_drawn = 0;
         tap(17);                                         /* the Trigger key closes its list: "None / Trigger level" */
-        CHECK(!sm_shown(&S.menu) && !f_popup_on && P.mode == 1 && P.id == 0x19 && drawn_is("^v Trigger level") && y_of("^v") == YB && !n_centre_drawn,
+        CHECK(!sm_shown(&S.menu) && !f_popup_on && P.mode == 1 && P.id == 0x19 && any_drawn("^v Trigger level ") && y_of("^v") == YB && !n_centre_drawn,
               "the legend after the list: stock %u, ours %u/%02X, %u frames with the stock popup", f_popup_on, P.mode, P.id, n_centre_drawn);
         msg_off();
         f_menu_cur = 6;
@@ -10014,7 +10026,7 @@ int main(int argc, char **argv)
                     CHECK(!wrong, "%s: %u pixels of the icon rectangle are not the stock icons on our header", st[k].what, wrong);
                     /* with the list open, in both layouts: still nothing of the stock screen, every text inside it */
                     for (int full = 0; full < 2; full++) {
-                        f_set_style = (uint8_t)full;
+                        f_set_style = (uint8_t)(LF | full);
                         deckey(12);
                         mfb = meter_frame();
                         unsigned out = 0;
@@ -10026,7 +10038,7 @@ int main(int argc, char **argv)
                               st[k].what, full ? "full" : "side", stock_left(mfb, 0), out, n_draws);
                         deckey(8);
                     }
-                    f_set_style = 0;
+                    f_set_style = LF;
                     S.logging = 0;
                     log_toggled();
                     dmm_hold = 0;
@@ -10290,19 +10302,19 @@ int main(int argc, char **argv)
         real_widths = 0;
         {
             const menu_def_t *sys = sm_def(SM_SYSTEM);
-            CHECK(sys->nrows == 13 && !strcmp(sys->label(10), "Meter screen") && !strcmp(lv(sys, 10), "New"), "System row 11: '%s' = %s", sys->label(10), lv(sys, 10));
-            sys->change(10, 1);
-            CHECK(f_set_meter == 1 && !strcmp(lv(sys, 10), "Stock"), "right: byte %02X, %s", f_set_meter, lv(sys, 10));
-            sys->change(10, 1);
-            CHECK(f_set_meter == 0 && !strcmp(lv(sys, 10), "New"), "right again: byte %02X", f_set_meter);
-            sys->change(10, -1);
+            CHECK(sys->nrows == 14 && !strcmp(sys->label(11), "Meter screen") && !strcmp(lv(sys, 11), "New"), "System row 11: '%s' = %s", sys->label(11), lv(sys, 11));
+            sys->change(11, 1);
+            CHECK(f_set_meter == 1 && !strcmp(lv(sys, 11), "Stock"), "right: byte %02X, %s", f_set_meter, lv(sys, 11));
+            sys->change(11, 1);
+            CHECK(f_set_meter == 0 && !strcmp(lv(sys, 11), "New"), "right again: byte %02X", f_set_meter);
+            sys->change(11, -1);
             CHECK(f_set_meter == 1, "left: byte %02X", f_set_meter);
             f_set_meter = 0x34;                          /* New with options: Stock, and New again is the plain New */
-            CHECK(!strcmp(lv(sys, 10), "New"), "a byte with options reads %s", lv(sys, 10));
-            sys->change(10, 1);
-            sys->change(10, 1);
+            CHECK(!strcmp(lv(sys, 11), "New"), "a byte with options reads %s", lv(sys, 11));
+            sys->change(11, 1);
+            sys->change(11, 1);
             CHECK(f_set_meter == 0, "... and back: %02X", f_set_meter);
-            CHECK(fits_side(sys, 10), "the row does not fit the side panel");
+            CHECK(fits_side(sys, 11), "the row does not fit the side panel");
         }
 
         /* 28.19 (the thermocouple line beside the reading) became the Sensor of section 40 */
@@ -10599,27 +10611,27 @@ int main(int argc, char **argv)
             set("X 0");
             PASS();
             f_set_menus = 0;
-            CHECK(sys->nrows == 13 && !strcmp(sys->label(11), "Screen memory") && !strcmp(lv(sys, 11), "Full") && fits_side(sys, 11),
-                  "System row 12: '%s' = %s", sys->label(11), lv(sys, 11));
-            sys->change(11, 1);
-            CHECK(f_set_menus == 2 && !strcmp(lv(sys, 11), "Strips") && !strcmp(lv(sys, 7), "List") && fits_side(sys, 11), "right: byte %u, %s, Menus %s", f_set_menus,
-                  lv(sys, 11), lv(sys, 7));
-            sys->change(11, 1);
-            CHECK(f_set_menus == 0 && !strcmp(lv(sys, 11), "Full"), "right again: byte %u, %s", f_set_menus, lv(sys, 11));
-            sys->change(11, -1);
+            CHECK(sys->nrows == 14 && !strcmp(sys->label(12), "Screen memory") && !strcmp(lv(sys, 12), "Full") && fits_side(sys, 12),
+                  "System row 12: '%s' = %s", sys->label(12), lv(sys, 12));
+            sys->change(12, 1);
+            CHECK(f_set_menus == 2 && !strcmp(lv(sys, 12), "Strips") && !strcmp(lv(sys, 8), "List") && fits_side(sys, 12), "right: byte %u, %s, Menus %s", f_set_menus,
+                  lv(sys, 12), lv(sys, 8));
+            sys->change(12, 1);
+            CHECK(f_set_menus == 0 && !strcmp(lv(sys, 12), "Full"), "right again: byte %u, %s", f_set_menus, lv(sys, 12));
+            sys->change(12, -1);
             CHECK(f_set_menus == 2, "left: byte %u", f_set_menus);
-            sys->change(7, 1);                           /* Menus -> Stock: strips go with it, and do not come back with List */
+            sys->change(8, 1);                           /* Menus -> Stock: strips go with it, and do not come back with List */
             CHECK(f_set_menus == 1, "Menus -> Stock from Strips: byte %u", f_set_menus);
-            kind = sys->value(11, v);
+            kind = sys->value(12, v);
             CHECK((kind & MV_GREY) && (kind & MV_KIND) == MV_TEXT && !strcmp(v, "Full"), "Menus = Stock: the row reads '%s', kind %02X", v, (unsigned)kind);
-            sys->change(11, 1);
-            sys->change(11, -1);
+            sys->change(12, 1);
+            sys->change(12, -1);
             CHECK(f_set_menus == 1, "the greyed row changed the byte: %u", f_set_menus);
-            sys->change(7, 1);
-            CHECK(f_set_menus == 0 && !(sys->value(11, v) & MV_GREY) && !strcmp(v, "Full"), "Menus -> List: byte %u, row '%s'", f_set_menus, v);
+            sys->change(8, 1);
+            CHECK(f_set_menus == 0 && !(sys->value(12, v) & MV_GREY) && !strcmp(v, "Full"), "Menus -> List: byte %u, row '%s'", f_set_menus, v);
             f_set_menus = 0xA5;                          /* a byte that is neither: Full, and the row sets a clean value */
-            CHECK(!strcmp(lv(sys, 11), "Full"), "byte A5 reads %s", lv(sys, 11));
-            sys->change(11, 1);
+            CHECK(!strcmp(lv(sys, 12), "Full"), "byte A5 reads %s", lv(sys, 12));
+            sys->change(12, 1);
             CHECK(f_set_menus == 2, "byte A5, right: %u", f_set_menus);
             f_set_menus = 0;
 
@@ -10629,9 +10641,9 @@ int main(int argc, char **argv)
                 real_widths = 1;
                 menus_reset();
                 tap(9);
-                for (int k = 0; k < 11; k++)
+                for (int k = 0; k < SY_STRIPS; k++)
                     tap(12);
-                CHECK(sm_shown(&S.menu) == SM_SYSTEM && S.menu.sel == 11 && drawn_is("12/13") && any_drawn("Screen memory") && any_drawn("Full"),
+                CHECK(sm_shown(&S.menu) == SM_SYSTEM && S.menu.sel == 12 && drawn_is("13/14") && any_drawn("Screen memory") && any_drawn("Full"),
                       "the last row of the System list: list %d, sel %u", sm_shown(&S.menu), S.menu.sel);
                 tap(14);
                 CHECK(f_set_menus == 2 && any_drawn("Strips") && !strcmp(note_drawn(), "Frees 28 KB; redraws 0.2 s") &&
@@ -11284,41 +11296,41 @@ int main(int argc, char **argv)
         f_mode = 0;
         f_ms = 900000;
         f_set_theme = 0;
-        CHECK(sys->nrows == 13 && !strcmp(sys->label(12), "Grid") && !strcmp(lv(sys, 12), "Normal") && fits_side(sys, 12),
-              "System row 13: '%s' = %s", sys->label(12), lv(sys, 12));
+        CHECK(sys->nrows == 14 && !strcmp(sys->label(13), "Grid") && !strcmp(lv(sys, 13), "Normal") && fits_side(sys, 13),
+              "System row 13: '%s' = %s", sys->label(13), lv(sys, 13));
         counters_reset();
         decode_task(2);
         CHECK(n_pal == 0, "Grid Normal, stock theme: %u palette writes", n_pal);
         for (unsigned g = 1; g <= 3; g++) {
-            sys->change(12, 1);
-            CHECK(f_set_theme == g << 3 && !strcmp(lv(sys, 12), names[g]), "right: byte %02X, row '%s'", f_set_theme, lv(sys, 12));
+            sys->change(13, 1);
+            CHECK(f_set_theme == g << 3 && !strcmp(lv(sys, 13), names[g]), "right: byte %02X, row '%s'", f_set_theme, lv(sys, 13));
             counters_reset();
             decode_task(2);
             CHECK(n_pal == 1 && pal_log_reg[0] == 0xCD && pal_log_val[0] == want[g], "Grid %s: %u palette writes, %02X = %04X", names[g], n_pal,
                   pal_log_reg[0], pal_log_val[0]);
         }
         counters_reset();
-        sys->change(12, 1);                              /* round to Normal: the stock grey once, then nothing */
+        sys->change(13, 1);                              /* round to Normal: the stock grey once, then nothing */
         CHECK(f_set_theme == 0 && n_pal == 1 && pal_log_reg[0] == 0xCD && pal_log_val[0] == 0x9CD3, "back to Normal: byte %02X, %u writes, %04X",
               f_set_theme, n_pal, pal_log_val[0]);
         counters_reset();
         decode_task(2);
         CHECK(n_pal == 0, "Normal again: %u palette writes", n_pal);
-        sys->change(12, -1);                             /* left from Normal: Bright */
+        sys->change(13, -1);                             /* left from Normal: Bright */
         CHECK(f_set_theme == 3 << 3, "left: byte %02X", f_set_theme);
         f_set_theme = 2 << 3 | 1;                        /* a theme and a grid level together */
         counters_reset();
         decode_task(2);
         CHECK(n_pal == 14 && pal_log_reg[12] == 0xCC && pal_log_reg[13] == 0xCD && pal_log_val[13] == 0x0000 && theme() == 1,
               "Matrix with the grid off: %u writes, last %02X = %04X, theme %u", n_pal, pal_log_reg[13], pal_log_val[13], theme());
-        sys->change(6, 1);                               /* the Theme row keeps the grid bits ... */
-        CHECK(f_set_theme == (2 << 3 | 2) && !strcmp(lv(sys, 6), "Synthwave") && !strcmp(lv(sys, 12), "Off"), "Theme right: byte %02X", f_set_theme);
-        sys->change(12, 1);                              /* ... and the Grid row the theme */
-        CHECK(f_set_theme == (3 << 3 | 2) && !strcmp(lv(sys, 6), "Synthwave"), "Grid right: byte %02X", f_set_theme);
+        sys->change(7, 1);                               /* the Theme row keeps the grid bits ... */
+        CHECK(f_set_theme == (2 << 3 | 2) && !strcmp(lv(sys, 7), "Synthwave") && !strcmp(lv(sys, 13), "Off"), "Theme right: byte %02X", f_set_theme);
+        sys->change(13, 1);                              /* ... and the Grid row the theme */
+        CHECK(f_set_theme == (3 << 3 | 2) && !strcmp(lv(sys, 7), "Synthwave"), "Grid right: byte %02X", f_set_theme);
         set("THE 4");                                    /* so does the command */
         CHECK(f_set_theme == (3 << 3 | 4), "THEme 4: byte %02X", f_set_theme);
         set("GRI 1");
-        CHECK(f_set_theme == (1 << 3 | 4) && !strcmp(lv(sys, 12), "Dim"), "GRId 1: byte %02X", f_set_theme);
+        CHECK(f_set_theme == (1 << 3 | 4) && !strcmp(lv(sys, 13), "Dim"), "GRId 1: byte %02X", f_set_theme);
         set("GRI 4");                                    /* refused: unchanged */
         set("GRI");
         CHECK(f_set_theme == (1 << 3 | 4), "a refused GRId changed the byte: %02X", f_set_theme);
@@ -11327,7 +11339,7 @@ int main(int argc, char **argv)
         f_set_theme = 0xFF;                              /* any of bits 5..7: not ours, nothing is written */
         counters_reset();
         decode_task(2);
-        CHECK(n_pal == 0 && theme() == 0 && !strcmp(lv(sys, 12), "Normal") && !strcmp(lv(sys, 6), "Stock"), "byte FF: %u writes, theme %u", n_pal, theme());
+        CHECK(n_pal == 0 && theme() == 0 && !strcmp(lv(sys, 13), "Normal") && !strcmp(lv(sys, 7), "Stock"), "byte FF: %u writes, theme %u", n_pal, theme());
         f_set_theme = 1 << 3;                            /* safe mode: nothing */
         enter_safe();
         counters_reset();
@@ -11363,6 +11375,7 @@ int main(int argc, char **argv)
     section55();
     section58();
     section59();
+    section68();
     CHECK(!n_skewed, "%u samples were read from one FIFO register alone (the skewed record)", n_skewed);
 
     printf(failures ?"%d FAILURES\n" : "all passed\n", failures);
@@ -11874,7 +11887,8 @@ static void section31(void)
      * 3 samples a bit fills the 8000-sample record: 238 events, of which 232 are kept. */
     memset(&S, 0, sizeof S);
     f_ms = 900000;
-    f_set_menus = f_set_theme = f_set_style = 0;
+    f_set_menus = f_set_theme = 0;
+    f_set_style = LF;
     f_mode = 0;
     f_stopped = 1;
     f_depth_idx = 1;
@@ -12426,7 +12440,8 @@ static void section32(void)
 
     memset(&S, 0, sizeof S);
     f_ms = 900000;
-    f_set_menus = f_set_theme = f_set_style = 0;
+    f_set_menus = f_set_theme = 0;
+    f_set_style = LF;
     f_mode = 0;
     f_stopped = 1;
     f_depth_idx = 1;
@@ -12649,7 +12664,7 @@ static void section33(void)
     meter_reset();
     f_set_meter = 32;                                    /* trend span 8 h: a column lasts 2 minutes, none ends in this section's quiet passes */
     f_set_theme = 0;
-    f_set_style = 0;
+    f_set_style = LF;
     f_popup_on = 0;
     f_popup_ms = 0;
     f_confirm = 0;
@@ -12734,7 +12749,7 @@ static void section33(void)
     CHANGED("the list opened", f_key_remote = 0; scpi_decode("KEY 12"));
     CHECK(MM.menu.flags & MENU_OPEN, "the list is not open");
     CHANGED("the list: a row down", scpi_decode("KEY 12"));
-    CHANGED("the list's style", f_set_style = 1);
+    CHANGED("the list's style", f_set_style = LF | 1);
     CHANGED("the list closed", scpi_decode("KEY 8"));
     CHECK(!(MM.menu.flags & MENU_OPEN), "the list is not closed");
     CHANGED("the log on", S.logging = 1);
@@ -12895,7 +12910,7 @@ static void section33(void)
     f_mode = 0;
     f_menu_cur = 0;
     f_set_theme = 0;
-    f_set_style = 0;
+    f_set_style = LF;
     memset(&S, 0, sizeof S);
     decode_menu_enter(0);
 }
@@ -12995,7 +13010,8 @@ static void section34(void)
     memset(&S, 0, sizeof S);
     memset(&L, 0, sizeof L);
     f_ms = 900000;
-    f_set_menus = f_set_theme = f_set_style = 0;
+    f_set_menus = f_set_theme = 0;
+    f_set_style = LF;
     f_mode = 0;
     f_stopped = 1;
     f_depth_idx = 1;
@@ -13180,7 +13196,8 @@ static void section35(void)
     memset(&S, 0, sizeof S);
     memset(&L, 0, sizeof L);
     f_ms = 900000;
-    f_set_menus = f_set_theme = f_set_style = 0;
+    f_set_menus = f_set_theme = 0;
+    f_set_style = LF;
     f_mode = 0;
     f_stopped = 1;
     f_depth_idx = 1;
@@ -13332,7 +13349,7 @@ static void dmm_lists_reset(void)
 {
     meter_reset();
     f_set_meter = 32;                                    /* (trend span 8 h: no column ends in these passes) */
-    f_set_style = 0;
+    f_set_style = LF;
     f_set_theme = 0;
     f_popup_on = 0;
     f_popup_ms = 0;
@@ -13607,12 +13624,12 @@ static void section36(void)
 
     /* 36.15 the full width: the list inside the framebuffer, the meter screen under it */
     dmm_lists_reset();
-    f_set_style = 1;
+    f_set_style = LF | 1;
     tap(9);
     sys_pass(30);
     CHECK(!strcmp(title_drawn(), "SYSTEM") && canaries_ok() && stat(0)[0], "the full-width System list in multimeter mode: title '%s'", title_drawn());
     tap(8);
-    f_set_style = 0;
+    f_set_style = LF;
 
     fast_model = 0;
     f_set_meter = 1;
@@ -16663,11 +16680,11 @@ static void section41(void)
         y = draw_ours(fb);
         CHECK(y == Y_LAST && ms_at("DC V", Y_LAST) == 8 && ms_at("V", Y_LAST) > 8 && ms_at("V", Y_LAST) + 7 <= 136 && ms_at("MIN", Y_LAST) < 0 &&
               !strcmp(title_drawn(), "MEASURE"), "41.4e a side list: y %d, DC V %d, V %d, MIN %d", y, ms_at("DC V", Y_LAST), ms_at("V", Y_LAST), ms_at("MIN", Y_LAST));
-        f_set_style = 1;
+        f_set_style = LF | 1;
         n_draws = 0;
         draw_ours(fb);
         CHECK(ms_at("DC V", Y_LAST) < 0, "41.4f Menu style Full: DC V at %d", ms_at("DC V", Y_LAST));
-        f_set_style = 0;
+        f_set_style = LF;
         menu_pass(8, 30);
         sen_command("SCOPE OFF");
         n_draws = 0;
@@ -18765,6 +18782,260 @@ static void section58(void)
     strips_set(0);
     decode_plot_set(0);
     set("PROTO DMX");
+}
+
+/* Step 68 (issue 8; the user 2026-12-16, mockup A: "tap adjusts, hold = list", with a setting). With Menu keys = Arrows first
+ * a tap of Hori, CH or Trigger gives the arrows to the trace and the bottom line says what they do, with the values; no
+ * list. Tapped again with the arrows already there Hori and Trigger open their list and CH goes to the other channel;
+ * held for half a second each opens its list, and the release is then no press. The rows that are on the arrows stand
+ * last. Menu keys = List first is all of the sections before this one. */
+static void hold_key(int key, unsigned ms)
+{
+    phys_key = key;
+    wait_ms(ms);
+}
+static int list_row(const char *label)                   /* the row of the open list that has this name, -1 = none */
+{
+    const menu_def_t *d = sm_def((unsigned)sm_shown(&S.menu));
+    for (unsigned k = 0; k < d->nrows; k++)
+        if (!strcmp(d->label(k), label))
+            return (int)k;
+    return -1;
+}
+static void section68(void)
+{
+    printf("section 68\n");
+    memset(&S, 0, sizeof S);
+    f_mode = 0;
+    f_ms = 900000;
+    decode_menu_enter(0);
+    decode_plot_set(0);
+    menus_reset();
+    stock_arrows = arrow_model = 1;
+    f_set_style = 0;                                     /* as after an install: Arrows first */
+    f_cur_type = 3;
+    f_cur_mode = 2;
+    f_tb_idx = 19;
+    f_hpos = 0;
+    f_trig[0] = f_trig[1] = f_trig[3] = 0;
+    f_level[0][0] = 0;
+    ch_pos[0] = ch_pos[1] = 0;
+    ch_vidx[0] = ch_vidx[1] = 10;
+    n_keys = 0;
+    /* 68.1 Hori: the arrows are the time base's, no list; then an arrow; then the list, and closed again */
+    tap(7);
+    CHECK(!sm_shown(&S.menu) && f_focus == 3 && n_keys == 1 && !f_menu_visible && !n_bar_frames && !f_popup_on && P.mode == 1 &&
+          drawn_is("^v Timebase 1.0ms   <> Position 0.00us") && y_of("^v") == YB && !title_drawn()[0],
+          "68.1 Hori: list %d, focus %u, %u stock calls, bar %u, '%s'", sm_shown(&S.menu), f_focus, n_keys, f_menu_visible, drawn[0]);
+    tap(13);
+    CHECK(drawn_is("^v Timebase 1.0ms   <> Position 4.00us") && !sm_shown(&S.menu), "68.1 an arrow after it: '%s'", drawn[0]);
+    tap(14);
+    wait_ms(3300);
+    CHECK(!P.mode && !n_draws, "68.1 the line is still there after 3 s: '%s'", drawn[0]);
+    tap(7);
+    CHECK(sm_shown(&S.menu) == SM_HORI && !strcmp(title_drawn(), "HORIZONTAL") && S.menu.sel == 0 && list_row("Position to centre") == 0 && list_row("Timebase") == 6 &&
+          list_row("Position") == 7 && !f_menu_visible, "68.1 Hori again: list %d, row %u", sm_shown(&S.menu), S.menu.sel);
+    tap(7);
+    CHECK(!sm_shown(&S.menu) && drawn_is("^v Timebase 1.0ms   <> Position 0.00us"), "68.1 Hori in its list: list %d, '%s'", sm_shown(&S.menu), drawn[0]);
+    /* 68.2 Trigger: the same */
+    tap(17);
+    CHECK(!sm_shown(&S.menu) && f_focus == 0 && drawn_is("^v Trigger level 0mV"), "68.2 Trigger: list %d, focus %u, '%s'", sm_shown(&S.menu), f_focus, drawn[0]);
+    tap(11);
+    CHECK(f_level[0][0] == 1 && drawn_is("^v Trigger level 40mV"), "68.2 an arrow: level %d, '%s'", (int)f_level[0][0], drawn[0]);
+    tap(17);
+    CHECK(sm_shown(&S.menu) == SM_TRIGGER && list_row("Sweep") == 0 && list_row("Source") == 1 && list_row("Set level to 50 %") == 2 && list_row("Level") == 6,
+          "68.2 Trigger again: list %d", sm_shown(&S.menu));
+    calls[0] = 0;
+    tap(14);                                             /* the rows do what their names say in the new order too */
+    tap(12);
+    tap(14);
+    CHECK(strstr(calls, "sweep(NORM)") && f_trig[0] == 1 && sm_shown(&S.menu) == SM_TRIGGER, "68.2 rows Sweep and Source: source %u, '%s'", f_trig[0], calls);
+    tap(14);
+    f_trig[3] = 0;
+    f_level[0][0] = 0;
+    /* 68.3 CH from another list: no list and the same channel; again: the other one; and back */
+    tap(6);
+    CHECK(!sm_shown(&S.menu) && f_focus == 1 && f_sel_ch == 0 && !f_menu_visible && drawn_is("CH1  ^v Position 0.00 div   <> V/div 1.00V") && !title_drawn()[0],
+          "68.3 CH: list %d, focus %u, channel %u, '%s'", sm_shown(&S.menu), f_focus, f_sel_ch, drawn[0]);
+    tap(6);
+    CHECK(!sm_shown(&S.menu) && f_sel_ch == 1 && !f_menu_visible && drawn_is("CH2  ^v Position 0.00 div   <> V/div 1.00V"), "68.3 CH again: channel %u, '%s'", f_sel_ch, drawn[0]);
+    tap(11);
+    CHECK(ch_pos[1] == 1 && ch_pos[0] == 0, "68.3 an arrow: positions %d %d", ch_pos[0], ch_pos[1]);
+    ch_pos[1] = 0;
+    tap(6);
+    CHECK(f_sel_ch == 0, "68.3 CH a third time: channel %u", f_sel_ch);
+    tap(10);                                             /* the Save list was open in between: its menu is the current one, the arrows are still the channel's */
+    tap(8);
+    CHECK(f_menu_cur == 4 && f_focus == 1, "68.3 (menu %u, focus %u)", f_menu_cur, f_focus);
+    tap(6);
+    CHECK(f_sel_ch == 1 && !sm_shown(&S.menu) && !f_menu_visible, "68.3 CH after the Save list: channel %u, list %d", f_sel_ch, sm_shown(&S.menu));
+    /* 68.4 held: the list of the channel the arrows have, while the key is still down; the release is no press */
+    hold_key(6, 420);
+    CHECK(!sm_shown(&S.menu) && f_sel_ch == 1, "68.4 0.4 s is no hold: list %d, channel %u", sm_shown(&S.menu), f_sel_ch);
+    wait_ms(240);
+    CHECK(sm_shown(&S.menu) == SM_CHANNEL && f_sel_ch == 1 && !strcmp(title_drawn(), "CH2") && list_row("Channel") == 0 && list_row("Position to 0") == 1 &&
+          list_row("Bandwidth limit") == 3 && list_row("V/div") == 8 && list_row("Position") == 9, "68.4 held: list %d, channel %u", sm_shown(&S.menu), f_sel_ch);
+    wait_ms(2000);
+    CHECK(sm_shown(&S.menu) == SM_CHANNEL && f_sel_ch == 1, "68.4 held on: list %d, channel %u", sm_shown(&S.menu), f_sel_ch);
+    phys_key = 0;
+    wait_ms(90);
+    CHECK(sm_shown(&S.menu) == SM_CHANNEL && f_sel_ch == 1 && !strcmp(title_drawn(), "CH2"), "68.4 the release: list %d, channel %u", sm_shown(&S.menu), f_sel_ch);
+    tap(6);                                              /* in the list CH is the other channel's list, as ever */
+    CHECK(sm_shown(&S.menu) == SM_CHANNEL && f_sel_ch == 0 && !strcmp(title_drawn(), "CH1"), "68.4 CH in its list: list %d, channel %u", sm_shown(&S.menu), f_sel_ch);
+    hold_key(6, 900);                                    /* held in its own list: nothing more than the tap it ends as */
+    CHECK(f_sel_ch == 0, "68.4 held in the list: channel %u", f_sel_ch);
+    phys_key = 0;
+    wait_ms(90);
+    CHECK(sm_shown(&S.menu) == SM_CHANNEL && f_sel_ch == 1, "68.4 and let go: list %d, channel %u", sm_shown(&S.menu), f_sel_ch);
+    tap(8);
+    for (int k = 0; k < 2; k++) {                        /* Hori and Trigger, held: whatever the arrows had */
+        f_focus = k ? 0 : 1;
+        hold_key(k ? 17 : 7, 700);
+        CHECK(sm_shown(&S.menu) == (k ? SM_TRIGGER : SM_HORI), "68.4 %s held: list %d", k ? "Trigger" : "Hori", sm_shown(&S.menu));
+        phys_key = 0;
+        wait_ms(90);
+        CHECK(sm_shown(&S.menu) == (k ? SM_TRIGGER : SM_HORI) && f_focus == (k ? 0 : 3), "68.4 and let go: list %d", sm_shown(&S.menu));
+    }
+    /* 68.5 from a list to another key: the arrows, not the next list; the list is gone */
+    tap(7);
+    CHECK(!sm_shown(&S.menu) && f_focus == 3 && !title_drawn()[0] && any_drawn("^v Timebase"), "68.5 Hori over the Trigger list: list %d, focus %u", sm_shown(&S.menu), f_focus);
+    tap(15);                                             /* Measure is as it was: its list on the first press */
+    CHECK(sm_shown(&S.menu) == SM_MEASURE, "68.5 Measure: list %d", sm_shown(&S.menu));
+    tap(7);                                              /* (the arrows still had the time base: this is a first tap all the same) */
+    CHECK(!sm_shown(&S.menu) && any_drawn("^v Timebase"), "68.5 Hori over the Measure list: list %d", sm_shown(&S.menu));
+    /* 68.6 a channel that is off: CH says so and how to get at its list; Hori and Trigger have their own line all the same */
+    ch_on[1] = 0;
+    f_sel_ch = 1;
+    tap(17);
+    CHECK(drawn_is("^v Trigger level 0mV") && !sm_shown(&S.menu), "68.6 Trigger with CH2 off: '%s'", drawn[0]);
+    tap(6);
+    CHECK(f_sel_ch == 1 && !sm_shown(&S.menu) && drawn_is("CH2 is off   hold CH: its list"), "68.6 CH2 off: '%s'", drawn[0]);
+    hold_key(6, 700);
+    phys_key = 0;
+    wait_ms(90);
+    CHECK(sm_shown(&S.menu) == SM_CHANNEL && S.menu.sel == 0 && S.menu.top == 0 && !strcmp(note_drawn(), "CH2 off - CH key: CH1"), "68.6 held: list %d, row %u, note '%s'",
+          sm_shown(&S.menu), S.menu.sel, note_drawn());
+    tap(6);                                              /* CH1's list, some rows down; then CH: the one that is off, on the row that switches it on */
+    for (int k = 0; k < 9; k++)
+        tap(12);
+    tap(6);
+    CHECK(f_sel_ch == 1 && S.menu.sel == 0 && S.menu.top == 0 && !strcmp(sm_def(SM_CHANNEL)->label(S.menu.sel), "Channel"), "68.6 CH from row 9 of CH1's list: channel %u, row %u, top %u",
+          f_sel_ch, S.menu.sel, S.menu.top);
+    ch_on[1] = 1;
+    tap(8);
+    f_sel_ch = 0;
+    /* 68.7 a held arrow repeats on the rows that repeat, wherever they stand now */
+    hold_key(6, 700);
+    phys_key = 0;
+    wait_ms(90);
+    for (int k = 0; k < 9; k++)
+        tap(12);                                         /* the last row, Position */
+    CHECK(S.menu.sel == 9, "68.7 row %u", S.menu.sel);
+    hold_key(14, 1500);
+    phys_key = 0;
+    wait_ms(60);
+    CHECK(ch_pos[0] > 5, "68.7 Position, right held: %d", ch_pos[0]);
+    ch_pos[0] = 0;
+    tap(11);                                             /* V/div does not */
+    ch_vidx[0] = 10;
+    hold_key(14, 1500);
+    phys_key = 0;
+    wait_ms(60);
+    CHECK(S.menu.sel == 8 && (ch_vidx[0] == 11 || ch_vidx[0] == 9), "68.7 V/div, right held: row %u, index %u", S.menu.sel, ch_vidx[0]);
+    ch_vidx[0] = 10;
+    tap(8);
+    /* 68.8 cursors on: the tap still gives the arrows to the time base; the line covers the cursor bar for its 3 s */
+    f_cur_type = 2;
+    f_cur_mode = 1;
+    f_focus = 2;
+    tap(7);
+    CHECK(f_focus == 3 && any_drawn("^v Timebase") && !any_drawn("Cur Time"), "68.8 Hori with cursors on: focus %u, '%s'", f_focus, drawn[0]);
+    wait_ms(3300);
+    CHECK(any_drawn("Cur Time") && !any_drawn("^v"), "68.8 3.3 s later: '%s'", drawn[0]);
+    f_cur_type = 3;
+    f_cur_mode = 2;
+    /* 68.9 over USB a key has no length: KEY 106 / 107 / 117 is the key held, and nothing else is */
+    static const struct { const char *cmd; uint8_t focus; int list; } far[] = {{"KEY 106", 1, SM_CHANNEL}, {"KEY 107", 3, SM_HORI}, {"KEY 117", 0, SM_TRIGGER},
+        {"KEY 105", 9, 0}, {"KEY 109", 9, 0}, {"KEY 110", 9, 0}, {"KEY 118", 9, 0}, {"KEY 206", 9, 0}, {"KEY 100", 9, 0}};
+    for (unsigned i = 0; i < sizeof far / sizeof far[0]; i++) {
+        menus_reset();
+        f_focus = far[i].focus;
+        n_keys = 0;
+        set(far[i].cmd);
+        wait_ms(90);
+        CHECK(sm_shown(&S.menu) == far[i].list && n_keys == (far[i].list != 0) && f_sel_ch == 0, "68.9 %s: list %d, %u stock calls", far[i].cmd, sm_shown(&S.menu), n_keys);
+        set(far[i].cmd);                                 /* again: the list is open, and stays */
+        wait_ms(90);
+        CHECK(sm_shown(&S.menu) == far[i].list && f_sel_ch == 0, "68.9 %s twice: list %d, channel %u", far[i].cmd, sm_shown(&S.menu), f_sel_ch);
+    }
+    menus_reset();
+    f_focus = 1;
+    set("KEY 7");                                        /* a plain remote key is a tap */
+    wait_ms(90);
+    CHECK(!sm_shown(&S.menu) && f_focus == 3, "68.9 KEY 7: list %d, focus %u", sm_shown(&S.menu), f_focus);
+    /* 68.10 the setting: a row of the System list, kept beside the style; List first is the old way, the old order of the rows too */
+    menus_reset();
+    f_set_style = 1;
+    tap(9);
+    int row = list_row("Menu keys");
+    CHECK(row == 5 && list_row("Menu style") == 6, "68.10 the row: %d", row);
+    for (int k = 0; k < row; k++)
+        tap(12);
+    char v[MENU_VALUE_MAX];
+    sm_def(SM_SYSTEM)->value((unsigned)row, v);
+    CHECK(!strcmp(v, "Arrows first"), "68.10 reads '%s'", v);
+    tap(14);
+    sm_def(SM_SYSTEM)->value((unsigned)row, v);
+    CHECK(f_set_style == 3 && !strcmp(v, "List first"), "68.10 right: byte %u, '%s'", f_set_style, v);
+    tap(8);
+    tap(7);
+    CHECK(sm_shown(&S.menu) == SM_HORI && list_row("Timebase") == 0 && list_row("Position to centre") == 2, "68.10 List first, Hori: list %d", sm_shown(&S.menu));
+    tap(8);
+    hold_key(6, 1500);                                   /* and no hold */
+    CHECK(!sm_shown(&S.menu), "68.10 List first, CH held: list %d", sm_shown(&S.menu));
+    phys_key = 0;
+    wait_ms(90);
+    CHECK(sm_shown(&S.menu) == SM_CHANNEL && list_row("V/div") == 0, "68.10 List first, CH let go: list %d", sm_shown(&S.menu));
+    tap(8);
+    /* 68.11 not ours: Menus = Stock, the multimeter */
+    f_set_style = 0;
+    f_set_menus = 1;
+    n_keys = 0;
+    hold_key(7, 1500);
+    CHECK(!n_keys && !sm_shown(&S.menu), "68.11 Menus = Stock, Hori held: %u stock calls", n_keys);
+    phys_key = 0;
+    wait_ms(90);
+    CHECK(n_keys == 1 && f_menu_visible == 1 && f_menu_cur == 3, "68.11 Menus = Stock: %u stock calls, bar %u", n_keys, f_menu_visible);
+    f_set_menus = 0;
+    menus_reset();
+    f_mode = 2;
+    n_dmm_keys = 0;
+    hold_key(6, 1500);
+    CHECK(!n_dmm_keys && !f_key_remote, "68.11 multimeter, CH held: %u keys", n_dmm_keys);
+    phys_key = 0;
+    wait_ms(90);
+    CHECK(n_dmm_keys <= 1, "68.11 multimeter, CH let go: %u keys", n_dmm_keys);
+    /* 68.12 a plot screen has the arrows for itself: Hori opens its list at once (the way back to the scope screen is in it) */
+    menus_reset();
+    decode_plot_set(2);
+    tap(7);
+    CHECK(sm_shown(&S.menu) == SM_HORI, "68.12 Hori on the FFT screen: list %d", sm_shown(&S.menu));
+    tap(8);
+    decode_plot_set(0);
+    menus_reset();
+    /* 68.13 a stock confirmation waits: a held key does not add a key to it */
+    f_confirm = 1;
+    f_menu_visible = 1;
+    f_menu_cur = 5;
+    hold_key(6, 1500);
+    CHECK(!sm_shown(&S.menu) && !f_key_remote, "68.13 held while a confirmation waits: list %d", sm_shown(&S.menu));
+    f_confirm = 0;
+    phys_key = 0;
+    wait_ms(90);
+    stock_arrows = arrow_model = 0;
+    f_set_style = LF;
+    menus_reset();
+    stock_menus = 0;
 }
 
 static void section55(void)

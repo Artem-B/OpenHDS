@@ -8,6 +8,9 @@ Two rules, both taken from scopelink's command table rather than repeated here:
     of it arms a firmware update, the firmware refuses it over USB and the table cannot build it;
   - Mode (5) and Auto (16) change what the scope is doing, so the table marks them as needing a
     confirmation: the app asks first.
+
+CH, Hori and Trigger have a second meaning when they are held down: their list opens (the scope's Menu keys = Arrows
+first; a tap gives the arrows to the trace). A key over USB has no length, so the held key has numbers of its own.
 """
 from dataclasses import dataclass
 
@@ -16,6 +19,8 @@ from scopelink.errors import ScopeLinkError
 
 PATH = ":DECode"
 SYSTEM = 9
+HELD = {6: 106, 7: 107, 17: 117}                # key -> what `:DECode KEY` calls it when it is held down
+HOLD_BUILD = command_table.HOLD_BUILD           # the first build that knows them; an older one opens the list at the tap
 
 
 @dataclass(frozen=True)
@@ -32,9 +37,9 @@ KEYS = (
     Key(3, "F3", "Soft key 3", "soft"),
     Key(4, "F4", "Soft key 4", "soft"),
     Key(5, "Mode", "Switches the scope on: oscilloscope, multimeter, generator", "menu"),
-    Key(6, "CH", "Channel menu; pressed again it changes between CH1 and CH2", "menu"),
-    Key(7, "Hori", "Horizontal and acquisition menu", "menu"),
-    Key(17, "Trigger", "Trigger menu", "menu"),
+    Key(6, "CH", "The arrows act on a channel; pressed again, on the other one. Hold: the channel's list", "menu"),
+    Key(7, "Hori", "The arrows act on the timebase and the horizontal position. Again, or hold: the Horizontal list", "menu"),
+    Key(17, "Trigger", "The arrows act on the trigger level. Again, or hold: the Trigger list", "menu"),
     Key(15, "Measure", "Measurement menu", "menu"),
     Key(10, "Save", "Save menu", "menu"),
     Key(8, "Back", "One menu page up, or hide the menu", "menu"),
@@ -56,9 +61,9 @@ def group(name):
     return [key for key in KEYS if key.group == name]
 
 
-def value(number):
-    """The :DECode argument that presses key `number`."""
-    return f"KEY {int(number)}"
+def value(number, held=False):
+    """The :DECode argument that presses key `number`, or holds it down (only the keys of HELD)."""
+    return f"KEY {HELD[int(number)] if held else int(number)}"
 
 
 def refusal(number):

@@ -65,9 +65,11 @@ def make_app(argv=None):
     if not app.property("scopeapp_look"):           # once: setting a style sheet restyles every widget alive
         app.setProperty("scopeapp_look", True)
         app.setApplicationName("OpenHDS Desktop")
+        QtGui.QGuiApplication.setDesktopFileName("openhds-desktop")      # (Linux: the menu entry whose icon the window gets)
         # title bar and taskbar; the file sits beside this module, also inside a built program
         app.setWindowIcon(QtGui.QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.ico")))
         app.setStyle("Fusion")
+        theme.load_fonts()
         app.setFont(theme.ui_font(14))
         app.setStyleSheet(theme.stylesheet())
     return app
@@ -113,11 +115,9 @@ def make_client(sim=None, **link_options):
         return ScopeClient(lambda tap: links.open_sim(sim, tap=tap, **link_options), simulated=True,
                            presence=links.SimPresence(sim), make_drives=sim_drives)
 
-    def real_drives():
-        from .drive import WindowsDrives
-        return WindowsDrives()
+    from . import drive
     return ScopeClient(lambda tap: links.open_usb(tap=tap, **link_options), simulated=False,
-                       presence=links.UsbPresence(), make_drives=real_drives)
+                       presence=links.UsbPresence(), make_drives=drive.for_this_pc)
 
 
 def main(argv=None):

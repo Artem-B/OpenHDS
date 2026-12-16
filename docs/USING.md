@@ -7,7 +7,32 @@ Every USB command OpenHDS adds, with its reply, is in [SCPI.md](SCPI.md).
 ## The list menus
 
 The Trigger, CH, Hori, Measure, Save and System keys open a list at the side of the screen in place of the bar
-along the bottom.
+along the bottom. Measure, Save and System do so at the first press; Hori, CH and Trigger give you the arrows first.
+
+### Hori, CH and Trigger: arrows first
+
+From build 30214084 on, one tap of these keys is enough to adjust the trace, with the whole plot in view:
+
+| Key | Tap | Tap again | Hold (half a second) |
+|---|---|---|---|
+| **Hori** | Up / down: the time base. Left / right: the horizontal position | Opens the Horizontal list | Opens the Horizontal list |
+| **CH** | Up / down: the channel's position. Left / right: its volts per division | Changes to the other channel | Opens that channel's list |
+| **Trigger** | Up / down: the trigger level | Opens the Trigger list | Opens the Trigger list |
+
+For three seconds the line on the bottom edge of the plot says what the arrows do, with the values, and it follows
+each step. The box that is lit on the screen's edge shows what the arrows act on all the time: the time base and
+position at the top, the channel or the trigger at the bottom. "Tap again" means a tap while that box is already lit.
+
+![Hori tapped once: the arrows have the time base and the position](img/scope_menu_keys.png)
+
+- With cursors on, the line covers the cursor bar for its three seconds. F2 to F4 give the arrows back to the cursors.
+- A tap while another list is open closes that list and gives you the arrows.
+- In these three lists the rows that are on the arrows (time base, position, volts per division, level) stand last.
+- On the FFT and Bode screens the arrows belong to the plot, so there Hori opens its list at the first press.
+- **To go back to the list at the first press:** System list, row **Menu keys**: List first. The rows then stand in
+  their old order too, and holding a key does nothing more.
+
+### In a list
 
 The Horizontal list's row **XY / FFT / Bode** (it was "XY mode") switches the whole screen: Off is the scope
 screen, XY is OWON's XY mode, and FFT and Bode are plot screens of OpenHDS with their own soft keys
@@ -18,7 +43,7 @@ screen, XY is OWON's XY mode, and FFT and Bode are plot screens of OpenHDS with 
   repeating 0.6 s after its first step is on the screen.
 - **Left / right** change the row's value. A row that ends in `>` opens a second list with **right**.
 - **Back** closes the list (in a second list: back to the first one). The same menu key again also closes it,
-  and so does the scope's Menu time.
+  and so does the scope's Menu time. **CH** is the exception: in its list it changes to the other channel's.
 - A greyed row doesn't apply right now; press right on it and the title line says why, where there is a reason to give.
 - The keys of an open list go to the list alone, never to OWON's own menus as well. A quick tap while the scope is
   busy (a decode running, the screen being sent) still counts: it is caught while the work runs and acted on right
@@ -38,7 +63,7 @@ What they do depends on whether cursors are on.
 | F1 Time | The arrows change the time base (up / down) and the horizontal position (left / right) |
 | F2 Cursor | Switches the cursors on (CH1 voltage). The cursor bar appears, and the keys become the ones below |
 | F3 | Nothing |
-| F4 Single | A single-shot trigger: the sweep becomes Single and the scope waits for one capture. Run/Stop arms the next one. F4 again puts the sweep back to Auto |
+| F4 Sweep | Steps the trigger sweep: Auto, Normal, Single, then Auto again. At Single the scope waits for one capture, and Run/Stop arms the next one. (Build 30153717 and older: only Single and back to Auto) |
 
 The four names show on the bottom edge of the plot for three seconds, with the one the arrows act on marked. An
 arrow press then shows the new value on the same line.
@@ -62,12 +87,12 @@ The part the arrows act on is marked. Up / down move a voltage cursor, left / ri
 
 - A message on the same line (a new value after an arrow press in another setting, "Image saved") covers the bar
   while it shows.
-- With cursors on, F1 and F4 are no longer Time and Single. Press **Hori** and close the list for the time base, or
-  use the Sweep row at the top of the Trigger list.
+- With cursors on, F1 and F4 are no longer Time and Sweep. Tap **Hori** for the time base; the sweep is the first row
+  of the Trigger list.
 - Stepping the type to off with F1 takes the bar away and shows the four names of "cursors off" for three seconds.
 
-For a channel's volts per division and position, press **CH** and close the list again (CH or Back): the arrows
-then act on that channel. Hori and Trigger work the same way for the time base and the trigger level. Not in XY mode.
+The quick keys do nothing in XY mode. With Menu keys = List first, press **CH**, **Hori** or **Trigger** and close the
+list with **Back**: the arrows then act on that channel, the time base or the trigger level.
 
 ## The System list
 
@@ -76,6 +101,7 @@ Brightness, Backlight, Menu time and Shutdown time are the scope's own settings.
 | Row | What it does |
 |---|---|
 | USB | HID: the scope takes commands over USB. MSC: it shows up as a USB drive and takes no commands |
+| Menu keys | Arrows first or List first: what the first press of Hori, CH and Trigger does ([above](#hori-ch-and-trigger-arrows-first)) |
 | Menu style | Side or Full: how wide the lists are |
 | Theme | The colours (see Themes below) |
 | Menus | List, or Stock: Trigger, CH, Hori, Measure and Save go back to OWON's own menus. The System key always opens this list, so you can switch back here |

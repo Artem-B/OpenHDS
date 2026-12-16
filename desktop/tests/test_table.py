@@ -287,7 +287,8 @@ class DecodeWords(unittest.TestCase):
             "THEme 0", "THEme 1", "THEme 2", "THEme 3", "THEme 4", "THEme 5", "THEme 9", "THEme 10", "THEme 15",
             "THEme P 1 3 0000", "THEme N 8 Night", "THEme SAVE 2", "THEme DEL 3", "COLour 3 0000", "COLour 5 F800", "COLour 9 07E0",
             "COLour 10 1234", "COLour 15 B9F7", "COLour 16 FFFF", "KEY 1", "KEY 2", "KEY 3", "KEY 4", "KEY 5", "KEY 6",
-            "KEY 7", "KEY 8", "KEY 10", "KEY 11", "KEY 12", "KEY 13", "KEY 14", "KEY 15", "KEY 16", "KEY 17", "KEY 18"]
+            "KEY 7", "KEY 8", "KEY 10", "KEY 11", "KEY 12", "KEY 13", "KEY 14", "KEY 15", "KEY 16", "KEY 17", "KEY 18",
+            "KEY 106", "KEY 107", "KEY 117"]
     BAD = ["", " ", "run", "Run", "RUNN", "R", "RU", "RE", "REB", "REBOOT ", " REBOOT", "REBOOT NOW", "RESET", "RESTART",
            "U", "UP", "UPD", "UPDATE ", "UPDATE  45", "UPDATE 9", "UPDATE 241", "UPDATE 045", "UPDATE 4.5",
            "UPDATE -45", "UPDATE x", "UPDATE 45 1", "update", "Update", "UPGRADE", "UNDO", "UART",
@@ -304,7 +305,7 @@ class DecodeWords(unittest.TestCase):
            "COLour 3 f800", "COLour 3 F80", "COLour 3 F8000", "COLour 3 G800", "COLour 3 0xF8", "COLour 3  F800",
            "COLour  3 F800", "COLour 3 F800 ", "COLour 3 F800 1", "COLour F800", "COLour 3 -800", "COLour 3.0 F800",
            "COLOUR 3 F800", "COL 3 F800", "COLor 3 F800", "colour 3 F800", "Colour 3 F800", "COLours 3 F800", "CO 3 F800",
-           "KEY", "KEY ", "KEY 0", "KEY 9", "KEY 19", "KEY 20", "KEY 99", "KEY 100", "KEY 09", "KEY 009", "KEY 01",
+           "KEY", "KEY ", "KEY 0", "KEY 9", "KEY 19", "KEY 20", "KEY 99", "KEY 100", "KEY 105", "KEY 108", "KEY 109", "KEY 110", "KEY 116", "KEY 118", "KEY 09", "KEY 009", "KEY 01",
            "KEY 018", "KEY 1 ", "KEY  1", "KEY -1", "KEY +1", "KEY 1.0", "KEY F1", "KEY 1 2", "KEY 9 1", "KEY 1x",
            "key 1", "Key 1", "KEYS 1", "KEYSET 1", "KE 1", "K 1", "KEY AUTO", "KEY SYSTEM"]
 
@@ -335,7 +336,7 @@ class DecodeWords(unittest.TestCase):
                 build_set(":DECode", word)
         self.assertNotIn("KEY 9", table.sample_arguments(TABLE[":DECode"]))
         keys = sorted(int(a[4:]) for a in table.sample_arguments(TABLE[":DECode"]) if a.startswith("KEY "))
-        self.assertEqual(keys, [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18])
+        self.assertEqual(keys, [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 106, 107, 117])
 
     def test_palette_entries(self):
         """COLour <n> <hhhh>: n = 3..15 the framebuffer colours, 16 the last palette register; the
@@ -360,7 +361,7 @@ class DecodeWords(unittest.TestCase):
             self.assertIn(line, header_text)                                        # THEme 0..15
         self.assertIn("n = arg_num(&w, 2); if (n >= 0 && n < THEME_COUNT && !*w) set_theme((unsigned)n); return;", text)
         # the own slots (THEme P / N / SAVE / DEL, `:DECode? T`): tests/test_theme_commands.py FirmwareSource
-        self.assertIn("int n = arg_num(&w, 3); if (*w || n < 1 || n > 18 || n == 9) return;", text)          # KEY
+        self.assertIn("int n = arg_num(&w, 3); if (*w || n < 1 || n == 9 || (n > 18 && n != 106 && n != 107 && n != 117)) return;", text)     # KEY
         self.assertIn("if (n < 3 || n > 16 || *w != ' ') return;", text)           # COLour <3..16>
         self.assertIn("for (int i = 0; i < 4; i++) { /* exactly four hex digits, then the end */", text)
         self.assertIn("gen_signal(c == 'd' ? GEN_DMX : c == 'r' ? GEN_RDM : c == 'i' ? GEN_INV : GEN_OFF);", text)

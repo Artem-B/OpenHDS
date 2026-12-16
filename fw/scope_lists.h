@@ -53,6 +53,15 @@ int  sm_dmm_key(menu_state_t *st, int key);
  * passes. */
 int  sm_dmm_list(const menu_state_t *st);
 void sm_draw(const menu_state_t *st, uint8_t *fb);
+/* The byte FW_SET_STYLE, with what is none of its four values read as 0: STYLE_FULL = the lists in the full width,
+ * STYLE_LIST = Menu keys "List first" (the first press of Hori, CH and Trigger opens the list, as before step 68). */
+#define STYLE_FULL  1u
+#define STYLE_LIST  2u
+unsigned sm_style(void);
+/* A menu key that came over USB and stands for the key held down (`:DECode KEY 106` = CH, 107 = Hori, 117 = Trigger):
+ * its next arrival at sm_menu_key opens its list. Elsewhere than in scope mode with the lists on it is a plain key. */
+void sm_hold_next(int key);
+extern uint8_t sm_since;                          /* FW_MS / 32 when the menu key that is down was first seen (decode_ui.c has the byte) */
 /* menu_draw in the layout of the Menu style setting (for the Decode list) */
 void sm_draw_menu(const menu_state_t *st, const menu_def_t *def, uint8_t *fb);
 const menu_def_t *sm_def(unsigned list);          /* SM_TRIGGER .. SM_SERVICE; Channel, Items: of the selected channel */

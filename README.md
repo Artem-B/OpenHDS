@@ -1,7 +1,7 @@
 # OpenHDS
 
 **Get more out of your OWON HDS200 / HDS300 handheld oscilloscope**: protocol decoding on the scope itself, a much
-better multimeter, menus as easy lists, colour themes, and a desktop app for Windows. Free and open source.
+better multimeter, menus as easy lists, colour themes, and a desktop app for Windows and Linux. Free and open source.
 
 - **Decode nine protocols on the scope**: DMX512 with RDM, UART / RS-485, LIN, I2C, SPI, CAN, WS2812, NEC infrared
   and Modbus RTU, with a packet hunt that keeps capturing until it finds the packet you are after.
@@ -67,8 +67,11 @@ More in the short [disclaimer](#disclaimer).
 - **Plot screens** in place of the scope screen, chosen where XY mode is: the FFT's spectrum, and a Bode plot (gain
   and phase of CH2 against CH1 over frequency, on models with a generator) with markers, a zoom to a marker or
   between two, and extra points where the curve bends ([DECODING.md](docs/DECODING.md#the-plot-screens-fft-and-bode)).
+- **One tap to adjust**: Hori, CH and Trigger give the arrows to the time base, a channel or the trigger level, with
+  the plot in full view and the values on the bottom edge. Tapped again, or held, they open their list (a setting
+  brings the list back to the first press).
 - **List menus** in place of the bar along the bottom, for the trigger, channel, time base and system menus. With no
-  list open, F1 to F4 are quick keys: the time base on the arrows, cursors on, a single-shot trigger. While cursors
+  list open, F1 to F4 are quick keys: the time base on the arrows, cursors on, the trigger sweep. While cursors
   are on, a bar on the bottom edge of the plot shows their readings and the difference, and F1 to F4 choose the
   type and the cursor.
   In multimeter mode the System key opens the system list over the new meter screen. A list's keys go to it
@@ -117,8 +120,9 @@ How to use all of this on the scope: [docs/USING.md](docs/USING.md).
   the scope's menus as a list, a flash backup, a local SCPI bridge for pyvisa and scripts, firmware update. It decodes
   the same nine protocols as the scope (DMX / RDM, UART, LIN, I2C, SPI, CAN, WS2812, NEC infrared, Modbus RTU). Drag
   the waveform to move along a capture, and past its edge to step to the capture before or after. It has a
-  simulated scope, so it can be tried with no hardware, and it can be built into a stand-alone Windows
-  program that needs no Python ([desktop/README.md](desktop/README.md)).
+  simulated scope, so it can be tried with no hardware. It runs on Windows and
+  [Linux](desktop/README.md#on-linux); the [latest release](https://github.com/FromAtotheZ/OpenHDS/releases/latest)
+  has a program for each that needs no Python ([desktop/README.md](desktop/README.md)).
 - **An emulator** ([tools/emu/](tools/emu/)) that boots the firmware image on the PC and shows its screen. Every
   build was run there before it went on a scope.
 
@@ -217,11 +221,13 @@ OWON's own file for that model, and it should work on all of them.
 | HDS3202S, HDS2202 | V2.5.1 | should work: the same file as the HDS2202S's but for the name |
 | HDS2102S, HDS2102, HDS310S | V4.7.1 | should work; not tried on one yet |
 | HDS242S | V8.8.2 | **works**: installed by a user, who reported back ([report](https://github.com/FromAtotheZ/OpenHDS/issues/2)) |
-| HDS242, HDS272, HDS307S | V8.8.2 | should work: the same file as the HDS242S's but for the name |
+| HDS242 | V8.8.2 | **works**: installed by a user, who reported back ([report](https://github.com/FromAtotheZ/OpenHDS/issues/13)) |
+| HDS272, HDS307S | V8.8.2 | should work: the same file as the HDS242S's but for the name |
 | HDS272S, only one that already runs V8.x | V8.8.2 (made from the HDS272's file) | should work: the same file as the HDS272's but for the name |
 
 - **Developed and tested on the HDS2202S, and working on an HDS242S:** a user installed it and reported the menus,
-  the multimeter (with a current clamp), the scope and the PC app working ([report](https://github.com/FromAtotheZ/OpenHDS/issues/2)). The
+  the multimeter (with a current clamp), the scope and the PC app working ([report](https://github.com/FromAtotheZ/OpenHDS/issues/2)).
+  Another installed it on an HDS242: it starts and its menus are the lists ([report](https://github.com/FromAtotheZ/OpenHDS/issues/13)). The
   other models run the same program, and it runs in the emulator as each of them, so it should work on them too.
   If you try it on yours, a short
   [report](https://github.com/FromAtotheZ/OpenHDS/issues/new/choose), good or bad, helps everyone with that model

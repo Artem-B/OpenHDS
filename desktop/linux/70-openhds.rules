@@ -1,0 +1,4 @@
+# The OWON HDS200 / HDS300 scopes on USB (5345:1234): whoever is logged in at this PC may open them, without root.
+# Install:  sudo cp 70-openhds.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+# then unplug the scope and plug it in again. On a PC without a desktop login (a server, SSH only) add MODE="0666".
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="5345", ATTRS{idProduct}=="1234", TAG+="uaccess"

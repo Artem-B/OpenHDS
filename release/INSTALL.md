@@ -29,7 +29,8 @@ own file for that model, and it should work on all of them.
 | HDS2202 | HDS2202_V2 (V2.5.1) | should work: the same file as the HDS2202S's but for the name. It has no generator, so the generator features do nothing |
 | HDS2102S, HDS2102, HDS310S | HDS2102S_V4, HDS2102_V4, HDS310S_V4 (V4.7.1) | should work; not tried on one yet |
 | HDS242S | HDS242S_V8 (V8.8.2) | **works**: installed by a user, who reported back ([report](https://github.com/FromAtotheZ/OpenHDS/issues/2)) |
-| HDS242, HDS272, HDS307S | HDS242_V8, HDS272_V8, HDS307S_V8 (V8.8.2) | should work: the same file as the HDS242S's but for the name |
+| HDS242 | HDS242_V8 (V8.8.2) | **works**: installed by a user, who reported back ([report](https://github.com/FromAtotheZ/OpenHDS/issues/13)) |
+| HDS272, HDS307S | HDS272_V8, HDS307S_V8 (V8.8.2) | should work: the same file as the HDS242S's but for the name |
 | HDS272S, **only if its About page shows V8.x** | HDS272_V8 (V8.8.2): the HDS272's file | should work: the same file as the HDS272's but for the name (see below) |
 
 **The HDS272S on V8.** OWON offers no V8 file for the HDS272S. Its files of every other version are the HDS272's
@@ -124,14 +125,15 @@ that only that exact file has (releases after build-29300615). On Windows, open 
 (with the build number of your file). On macOS it is `shasum -a 256 <file>`, on Linux `sha256sum <file>`. The number
 it prints must be the one in the notes' line for `OpenHDS_patcher_build<N>.html` (upper or lower case does not matter).
 If it is not, the file is not the one we released: do not use it, download it again from the release page. The same
-works for the other two files of a release.
+works for the other files of a release.
 
 ## 1. Bring the scope to OWON's current version first
 
 The patched file replaces the scope's main program and nothing else. The other part of an OWON update, the one for
 the scope's signal hardware (its FPGA), stays as it is. So the scope must already run OWON's version from the table.
 If its About page shows an older version of the same line (for example V2.3.0), install OWON's own file first, in
-the way step 3 describes.
+the way step 3 describes. OWON's update puts the settings back to the factory's, so the scope may come up in Chinese
+([seen on an HDS242](https://github.com/FromAtotheZ/OpenHDS/issues/13)). That is nothing to worry about: go on with step 2.
 
 If it shows a **newer** version of the same line (for example V4.10.0 where the table says V4.7.1), the scope
 refuses the patched file as too old. Step 2 has an option for that: the forced file.

@@ -14,12 +14,12 @@ Everything in it can be tried without a scope: the app comes with a simulated on
 
 ## What you need
 
-- Windows with Python 3.12, and the packages listed in `requirements.txt` (PySide6, pyqtgraph,
+- Windows or Linux with Python 3.12, and the packages listed in `requirements.txt` (PySide6, pyqtgraph,
   numpy, pyusb, libusb-package). They are installed in `desktop/.venv`.
 - To try it: nothing else. Start it with `--sim`.
 - To use a real scope: an HDS2202S or another model of the family on USB, set to its PC-connection
-  mode, with the WinUSB driver
-  (installed once with Zadig). Recordings from the scope's memory, the scope's screen and keys, and
+  mode, and the right to open it: on Windows the WinUSB driver
+  (installed once with Zadig), on Linux a USB rule ("On Linux" below). Recordings from the scope's memory, the scope's screen and keys, and
   the firmware update need the patched firmware of this project; with the original firmware the
   live picture and the settings work, the rest says that it is missing.
 - Only one program can talk to the scope at a time. Close other tools that use it first, or press
@@ -31,6 +31,8 @@ From the `desktop` folder:
 
     .venv\Scripts\python -m scopeapp --sim        the simulated scope
     .venv\Scripts\python -m scopeapp              the scope on USB
+
+On Linux that is `.venv/bin/python -m scopeapp --sim`; see "On Linux".
 
 Other choices: `--sim offline` (no scope there), `--sim stock` (original firmware), `--sim safe`
 (patched firmware in its safe mode), `--sim uart`, `--sim modbus`, `--sim lin`, `--sim i2c`,
@@ -62,6 +64,34 @@ there after a simulated restart, not after the app is closed.
 
 To be certain that a run cannot reach a real scope, set the environment variable
 `SCOPEAPP_FORBID_REAL=1` first. The app then refuses to open USB at all, with or without `--sim`.
+
+## On Linux
+
+Everything works as on Windows, the firmware update too. It needs a distribution with glibc 2.34 or newer (Qt's
+requirement: Ubuntu 22.04, Debian 12, Fedora 35) on a 64-bit PC. From the `desktop` folder:
+
+    python3 -m venv .venv
+    .venv/bin/python -m pip install -r requirements.txt
+    sh linux/install.sh
+    .venv/bin/python -m scopeapp
+
+Without Python: the [latest release](https://github.com/FromAtotheZ/OpenHDS/releases/latest) has the app as a stand-alone
+program, `OpenHDS-Desktop-linux-x86_64.tar.gz`, for Ubuntu 22.04, Debian 12, Fedora 36 or newer. Unpack it anywhere, run
+`./install.sh` in it once (the USB rule and the menu entry, as below) and start `./OpenHDS-Desktop`.
+
+- **`linux/install.sh`** does two things. It installs the USB rule `linux/70-openhds.rules` (it asks for your
+  password): without it only root may open the scope, and the app says so. And it puts "OpenHDS Desktop" into the menu.
+  `--no-rule` leaves the rule out, `--remove` takes both away. Unplug the scope and plug it in again afterwards.
+- The rule gives the scope to whoever is **logged in at the PC**. On a machine you only reach over the network, add
+  `MODE="0666"` to its line.
+- On X11, Qt needs the library `libxcb-cursor`: `sudo apt install libxcb-cursor0` (Fedora: `xcb-util-cursor`).
+- **The firmware update** finds the scope's drive among the removable disks. Most desktops mount it by themselves; where
+  none does, the app asks `udisksctl` to, as the file manager would. The copy is read back past the file cache, and the
+  drive is unmounted before the scope restarts.
+- The app brings its two fonts along (Inter and JetBrains Mono, in `scopeapp/fonts`, under the SIL Open Font License).
+- **Tried** on Ubuntu 24.04, on X11 and Wayland, with the simulated scope plugged into a virtual USB bus
+  (`tools/virtual_usb.py`): connecting, live view, screen picture, keys, and a whole firmware update. **Not yet tried
+  with a real scope on a Linux PC.** If you do, please say how it went.
 
 ## What it does
 
@@ -716,8 +746,8 @@ and the version in the package's header are compared with what the scope says it
 scope whose firmware has no update command. It takes about a minute: the scope restarts 45 seconds
 after it is asked, whatever the copy takes. Leave the cable in and the scope on.
 
-Installing needs Windows (it finds the scope by its new drive letter and reads the copy back past
-the Windows file cache). On another system the dialog says so and Install stays off. With `--sim`
+Installing works on Windows and Linux (the app finds the scope's new drive and reads the copy back past the
+system's file cache). On another system the dialog says so and Install stays off. With `--sim`
 the whole dialog can be tried on any system: the "drive" is then a temporary folder.
 
 ## Connecting
@@ -830,7 +860,8 @@ What changes it, each only after a click:
   they were. If the USB link is lost in the middle, the app cannot put them back; it then says
   what was left changed and does not try again by itself. The Single button leaves the scope
   stopped in Single sweep, as the same button on the scope would.
-- **A key on the Remote page** does what that key does on the scope. Mode and Auto ask first.
+- **A key on the Remote page** does what that key does on the scope. Mode and Auto ask first. Hold the mouse button on
+  CH, Hori or Trigger for half a second to hold that key: its list opens (builds from 30214084 on).
 - **A mode switch** on the Multimeter or Generator page, after the question. Leaving a page or
   closing the app does not switch back: the scope stays in the mode you put it in.
 - **A control of the Multimeter page** (function, input, range, HOLD, REL) changes that setting of
@@ -983,8 +1014,8 @@ milliseconds late show it on any PC.)
 
 ## Running without Python
 
-The app can be built into a Windows program that needs no Python on the PC it runs on (the build
-itself needs Python 3.12 and PyInstaller). From the `desktop` folder:
+The app can be built into a program that needs no Python on the PC it runs on (the build
+itself needs Python 3.12 and PyInstaller), for the system it is built on. On Windows, from the `desktop` folder:
 
     python -m venv ..\..\exe_build\venv
     ..\..\exe_build\venv\Scripts\python -m pip install -r requirements.txt pyinstaller
@@ -1020,3 +1051,15 @@ takes the same options as `python -m scopeapp`:
 
 The Windows driver for the scope is not part of the program: the scope needs the WinUSB driver
 exactly as it does when the app runs from source (see "What you need").
+
+**On Linux:**
+
+    python3 -m venv ../../exe_build/venv
+    ../../exe_build/venv/bin/python -m pip install -r requirements.txt pyinstaller
+    ../../exe_build/venv/bin/python tools/build_exe.py --tar
+
+This gives `exe_build/OpenHDS-Desktop-linux-x86_64.tar.gz` (about 70 MB), which the script unpacks again and checks.
+Whoever gets it unpacks it anywhere, runs `./install.sh` in it once (the USB rule and the menu entry) and starts
+`./OpenHDS-Desktop`. It runs on systems whose C library is as new as the building PC's or newer, so build it on the
+oldest one it is for; the project's CI does on Ubuntu 22.04. If the folder may not be written to, the program keeps its
+`logs`, `sessions` and `meterlogs` in `~/.local/share/OpenHDS-Desktop`.

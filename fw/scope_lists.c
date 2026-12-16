@@ -114,6 +114,42 @@
 #define KEY_CHORD_V 20                            /* up + down: channel position 0 */
 
 /* the stock menu a list stands in for */
+/* ---- the first press of Hori, CH and Trigger (step 68; issue 8; the user 2026-12-16, mockup A) ----------------------
+ * "Typically you will be changing the position / scale / time maybe 100 times per day": a tap of one of these keys gives
+ * the arrows to the trace, with the plot in full view, and the bottom line says for QUICK_MS what they do, with the
+ * values (popup_draw). The list comes second:
+ * - Hori or Trigger tapped when the arrows are already there (FW_FOCUS, the box the stock screen shows lit) opens its
+ *   list; CH tapped then goes to the other channel;
+ * - any of the three held for HOLD_MS opens its list at once, CH that of the channel the arrows have. The stock scan hands
+ *   a key on when it is let go, so a tap is no slower for it. The hold is put into the key task's remote slot
+ *   (hold_tick), which brings it here with everything the stock key task does for a key (the Menu Time, the
+ *   backlight); the release that follows is swallowed (sm_list_key).
+ * - from another list the tap closes that list and gives the arrows; in its own list a key does what it always did.
+ * On a plot screen (FFT, Bode) the arrows are the plot's, so there the first tap opens the list. The rows that are on the
+ * arrows stand last in these three lists (row_of). The setting Menu keys = "List first" (System list, STYLE_LIST) is the
+ * way it was: the list on the first press, its old order, and no hold. */
+#define HOLD_MS 512u
+/* What it remembers is in P (the state of the bottom line: four bits that were free) and sm_since: both RAM areas of the
+ * patch are full. P.key: the key the scan's latch held at the last look (hold_tick), as its list, SM_TRIGGER, SM_CHANNEL or
+ * SM_HORI = 1..3, 0 = none of the three. P.held: */
+enum { HOLD_NO, HOLD_OPEN, HOLD_DONE };           /* nothing yet; its next arrival at sm_menu_key opens its list; it has: the release is no press */
+
+unsigned sm_style(void)
+{
+    unsigned v = FW_SET_STYLE;
+    return v < 4 ? v : 0;
+}
+
+/* the row of the code below (T_*, C_*, H_*: the order with List first) that stands at `row` of the list on screen */
+static unsigned row_of(unsigned id, unsigned row)
+{
+    static const uint8_t arrows_last[3][10] = {
+        {0, 3, 2, 4, 5, 6, 1, 7, 8, 9},           /* Sweep, Source, Set level to 50 %, Slope, Coupling, Force trigger, Level */
+        {9, 2, 3, 8, 4, 5, 6, 7, 0, 1},           /* Channel, Position to 0, Coupling, Bandwidth, the four of the probe, V/div, Position */
+        {2, 3, 4, 5, 6, 7, 0, 1, 8, 9}};          /* Position to centre ... Counter, Timebase, Position */
+    return row > 9 || (sm_style() & STYLE_LIST) ? row : arrows_last[id - SM_TRIGGER][row];
+}
+
 static const uint8_t LIST_MENU[16] = {0xFF, 0, 1, 3, 2, 2, 2, 4, 4, 5, 5, 5, 0xFF, 0xFF, 0xFF, 0xFF};
 
 static unsigned key_list(int key)
@@ -284,6 +320,8 @@ static int sm_divisions(char *out, int counts)
     return sm_text(p, " div");
 }
 
+/* (the three lists of the arrow keys: every row number from outside goes through row_of) */
+
 /* ---- Trigger (stock menu 0: Source, Coupling, Type on page 1; Slope, Trigger center, Force on
  * page 2; the sweep sub-page; the level on the arrows) --------------------------------------- */
 
@@ -292,6 +330,7 @@ enum { T_SWEEP, T_LEVEL, T_HALF, T_SOURCE, T_SLOPE, T_COUPLING, T_FORCE, T_ROWS 
 static const char *trig_label(unsigned row)
 {
     static const char *const n[T_ROWS] = {"Sweep", "Level", "Set level to 50 %", "Source", "Slope", "Coupling", "Force trigger"};
+    row = row_of(SM_TRIGGER, row);
     return row < T_ROWS ? n[row] : "";
 }
 
@@ -299,7 +338,7 @@ static int trig_value(unsigned row, char *out)
 {
     static const char *const sweep[] = {"Auto", "Normal", "Single"};
     unsigned v;
-    switch (row) {
+    switch (row_of(SM_TRIGGER, row)) {
     case T_LEVEL:
         return sm_text(out, fw_trig_level_text());
     case T_HALF:
@@ -324,7 +363,7 @@ static int trig_value(unsigned row, char *out)
 static void trig_change(unsigned row, int dir)
 {
     unsigned v;
-    switch (row) {
+    switch (row_of(SM_TRIGGER, row)) {            /* (row 0 is Sweep in both orders: quick_key) */
     case T_LEVEL:                                 /* the stock up / down arrows: +-n counts, clamped by the routine */
         fw_trig_level_step(dir);
         fw_popup_clear();                         /* its value popup: the row shows the level */
@@ -369,6 +408,7 @@ static const char *ch_label(unsigned row)
 {
     static const char *const n[C_ROWS] = {"V/div", "Position", "Position to 0", "Coupling", "Probe unit", "Probe ratio",
                                           "User ratio", "User digit", "Bandwidth limit", "Channel"};
+    row = row_of(SM_CHANNEL, row);
     return row < C_ROWS ? n[row] : "";
 }
 
@@ -404,7 +444,7 @@ static int ch_value(unsigned row, char *out)
                    "the names of the stock probe ratios");
     int ch = ch_sel(), off = FW_CH_ON(ch) ? 0 : WHY(N_CH1_OFF + ch), amps = FW_CH_UNIT(ch) != 0;
     unsigned v;
-    switch (row) {
+    switch (row_of(SM_CHANNEL, row)) {
     case C_VDIV:                                  /* off: the stock arrows only say so */
         return sm_text(out, fw_ch_vdiv_text(ch)) | off;
     case C_POS:
@@ -454,7 +494,7 @@ static void ch_change(unsigned row, int dir)
 {
     int ch = ch_sel(), on = FW_CH_ON(ch) != 0, amps = FW_CH_UNIT(ch) != 0, d;
     unsigned v, n;
-    switch (row) {
+    switch (row_of(SM_CHANNEL, row)) {
     case C_VDIV:                                  /* right = the stock right arrow (14): the next smaller range */
         if (!on)
             break;
@@ -523,6 +563,7 @@ static const char *hori_label(unsigned row)
 {
     static const char *const n[H_ROWS] = {"Timebase", "Position", "Position to centre", "Acquire", "Memory depth", "XY mode",
                                           "Refresh rate", "Counter"};
+    row = row_of(SM_HORI, row);
     if (row == H_XY)                              /* (2026-12-12) the row names what it offers: the Bode screen needs the generator */
         return fw_has_generator() ? "XY / FFT / Bode" : "XY / FFT";
     return row < H_ROWS ? n[row] : "";
@@ -538,7 +579,7 @@ static int hori_value(unsigned row, char *out)
 {
     const char *s;
     unsigned v;
-    switch (row) {
+    switch (row_of(SM_HORI, row)) {
     case H_TIME:
         v = FW_TB_IDX;
         s = v <= 36 ? FW_TB_TEXT(v) : 0;
@@ -570,7 +611,7 @@ static int hori_value(unsigned row, char *out)
 
 static void hori_change(unsigned row, int dir)
 {
-    switch (row) {
+    switch (row_of(SM_HORI, row)) {
     case H_TIME:                                  /* right = the stock up arrow (11): one step, also when held */
         fw_tb_step(dir > 0 ? 1 : -1);
         break;
@@ -931,7 +972,7 @@ static void refs_change(unsigned row, int dir)
  * Calibration on page 2/2; the Display page with Brightness, Backlight time, Menu Time, Turned on;
  * the System page with Language, Shutdown Time and, on its second page, About and Upgrade) -------- */
 
-enum { SY_BRIGHT, SY_BACKLIGHT, SY_MENUTIME, SY_SHUTDOWN, SY_USB, SY_STYLE, SY_THEME, SY_MENUS, SY_ABOUT, SY_SERVICE, SY_METER, SY_STRIPS,
+enum { SY_BRIGHT, SY_BACKLIGHT, SY_MENUTIME, SY_SHUTDOWN, SY_USB, SY_KEYS, SY_STYLE, SY_THEME, SY_MENUS, SY_ABOUT, SY_SERVICE, SY_METER, SY_STRIPS,
        SY_GRID, SY_ROWS };
 enum { B_MODEL, B_SN, B_VER, B_SUM, B_BUILD, B_LANG, B_UPTIME, B_ROWS };
 enum { V_DEFAULTS, V_FACTORY, V_CAL, V_UPGRADE, V_ROWS };     /* in the order of A_DEFAULTS .. A_UPGRADE */
@@ -960,7 +1001,7 @@ static char *sm_num(char *p, unsigned v, unsigned digits)     /* v in decimal, w
 
 static const char *sys_label(unsigned row)
 {
-    static const char *const n[SY_ROWS] = {"Brightness", "Backlight", "Menu time", "Shutdown time", "USB", "Menu style", "Theme", "Menus",
+    static const char *const n[SY_ROWS] = {"Brightness", "Backlight", "Menu time", "Shutdown time", "USB", "Menu keys", "Menu style", "Theme", "Menus",
                                           "About", "Service", "Meter screen", "Screen memory", "Grid"};
     return row < SY_ROWS ? n[row] : "";
 }
@@ -982,8 +1023,10 @@ static int sys_value(unsigned row, char *out)
         return sm_text(out, shutdown[pick(FW_SET_SHUTDOWN, 4)]);
     case SY_USB:                                   /* as a drive the scope takes no commands over USB: the row says so */
         return sm_text(out, FW_USB_HID == 1 ? "HID: commands" : "MSC: no commands");
+    case SY_KEYS:                                  /* what the first press of Hori, CH and Trigger does (step 68) */
+        return sm_text(out, sm_style() & STYLE_LIST ? "List first" : "Arrows first") | (FW_SET_MENUS == 1 ? WHY(N_NEEDLIST) : 0);
     case SY_STYLE:
-        return sm_text(out, FW_SET_STYLE == 1 ? "Full" : "Side");
+        return sm_text(out, sm_style() & STYLE_FULL ? "Full" : "Side");
     case SY_THEME:
         return sm_text(out, theme_name(sys_theme()));
     case SY_GRID:
@@ -1043,8 +1086,11 @@ static void sys_change(unsigned row, int dir)
         FW_USB_HID = FW_USB_HID != 1;
         fw_usb_apply();
         break;
+    case SY_KEYS:
+        FW_SET_STYLE = (uint8_t)(sm_style() ^ STYLE_LIST);
+        break;
     case SY_STYLE:                                 /* our own three: the bytes the Decode list has too (decode_ui.c) */
-        FW_SET_STYLE = FW_SET_STYLE != 1;
+        FW_SET_STYLE = (uint8_t)(sm_style() ^ STYLE_FULL);
         break;
     case SY_THEME:
         v = theme_step(sys_theme(), dir);         /* the built-in ones, then the own slots that hold a theme */
@@ -1151,6 +1197,8 @@ static struct {
     uint8_t  id;                                  /* the stock popup it stands in for */
     uint8_t  mode : 2;
     uint8_t  skips : 2;                           /* frames in a row that were not flushed (sm_frame) */
+    uint8_t  key : 2;                             /* a menu key that is held down (hold_tick) */
+    uint8_t  held : 2;                            /* HOLD_* */
 } P;
 
 /* Which stock popups go on the line: their one string (stock_menus.md 1.6, FUN_0801B044), or
@@ -1250,9 +1298,9 @@ static char *line_put(char *p, const char *end, const char *s)   /* as much of s
  *       on the arrows move them (FW_FOCUS = 2); switched off, the arrows go back to the time base.
  *   F3  which cursor the arrows move: A, B, A+B. The first press gives the arrows to the cursors and shows which one;
  *       pressed again while the names show, the next. Nothing while cursors are off.
- *   F4  a single-shot trigger: the sweep becomes Single and one capture is armed (the Trigger list's Sweep row, the
- *       `:TRIGger:SWEep` setter; Run/Stop arms the next one, as always in that sweep). Pressed with the sweep at
- *       Single: back to Auto. The name is the sweep as it is.
+ *   F4  the trigger sweep, stepped as the Trigger list's Sweep row steps it: Auto, Normal, Single, Auto (step 67, issue
+ *       8: "the most common trigger types are Auto and Normal"; first it was Single and back to Auto). Single arms one
+ *       capture; Run/Stop arms the next one, as always in that sweep. The name is the sweep as it is.
  * The four names show on the bottom edge line for QUICK_MS, with what the arrows act on marked (Time, or the cursor);
  * an arrow's value then takes the line, as after any arrow. Not in XY mode (the stock firmware refuses cursors and the
  * panel there).
@@ -1324,7 +1372,7 @@ static void quick_key(int key)
     } else if (key == 1) {
         FW_FOCUS = 3;
     } else if (key == 4) {
-        fw_set_sweep(FW_TRIG_SWEEP == 2 ? "AUT" : "SING");
+        trig_change(T_SWEEP, 1);
     }
     fw_redraw_focus();
     fw_redraw_status();
@@ -1339,54 +1387,57 @@ static void quick_key(int key)
     fw_redraw_wave();
 }
 
-/* The message, as one line: the stock string; for a value popup the name and the value, from the
- * stock text routines the rows of the lists use; the two lines of "Restart the machine / to start
+/* The message, as one line: the stock string; for a value popup and for the arrow legend of Hori, CH and Trigger the
+ * same line (step 68): what is on the arrows, with the values from the stock text routines the rows of the lists use,
+ * and which arrows change it when they are its own right now (a chord changes a position whoever has the arrows);
+ * the two lines of "Restart the machine / to start
  * the upgrade" joined. On the black backing of the status line of decode_ui.c (rows y - 1 .. y + 12,
  * pixels 4 .. 315), in its font and colour. */
 static __attribute__((noinline)) void popup_draw(uint8_t *fb, int y)
 {
-    static const char *const legend[3] = {"<> V/div   ^v Position", "<> Position   ^v Timebase", "^v Trigger level"};
-    char line[48], *p = line;
-    const char *end = line + sizeof line - 1, *v = 0;
+    char line[56], *p = line;
+    const char *end = line + sizeof line - 1, *v;
     unsigned id = P.id, sid = popup_kind(id), i;
     if (sid == POP_QUICK) {
         quick_draw(fb, y);
         return;
     }
-    if (sid == POP_LEGEND) {
-        p = line_put(p, end, legend[id - 0x17u]);
-    } else {
+    switch (id) {
+    default:
         p = line_put(p, end, FW_STR(sid));
-        switch (id) {
-        case FW_POP(0x1C):
-            v = FW_STR(0xB4);
-            break;
-        case FW_POP(0x20):                        /* the position of the selected channel, as the Channel list shows it */
-            if (end - p > MENU_VALUE_MAX) {       /* (written in place: sm_divisions needs at most that) */
-                *p++ = ' ';
-                sm_divisions(p, FW_CH_POS(ch_sel()));
-                while (*p)
-                    p++;
-            }
-            break;
-        case FW_POP(0x21):
-            v = fw_ch_vdiv_text(ch_sel());
-            break;
-        case FW_POP(0x22):                        /* "T:1.200ms" without its "T:" */
-            v = fw_hpos_text();
-            if (v[0] == 'T' && v[1] == ':')
-                v += 2;
-            break;
-        case FW_POP(0x23):
-            i = FW_TB_IDX;
-            v = i <= 36 ? FW_TB_TEXT(i) : 0;
-            break;
-        case FW_POP(0x24):
-            v = fw_trig_level_text();
+        break;
+    case FW_POP(0x1C):
+        p = line_put(line_put(line_put(p, end, FW_STR(sid)), end, " "), end, FW_STR(0xB4));
+        break;
+    case 0x17:                                    /* the selected channel: its position, and V/div */
+    case FW_POP(0x20):
+    case FW_POP(0x21):
+        p = line_put(p, end, ch_sel() ? "CH2" : "CH1");
+        if (!FW_CH_ON(ch_sel())) {                /* (only after a tap of CH: menu_tap) */
+            p = line_put(p, end, " is off   hold CH: its list");
             break;
         }
-        if (v)
-            p = line_put(line_put(p, end, " "), end, v);
+        p = line_put(p, end, FW_FOCUS == 1 ? "  ^v Position " : "  Position ");
+        sm_divisions(p, FW_CH_POS(ch_sel()));     /* (written in place: at most MENU_VALUE_MAX, and the line is empty but for the name) */
+        while (*p)
+            p++;
+        p = line_put(line_put(p, end, FW_FOCUS == 1 ? "   <> V/div " : "   V/div "), end, fw_ch_vdiv_text(ch_sel()));
+        break;
+    case 0x18:                                    /* the time base and the horizontal position ("T:1.200ms" without its "T:") */
+    case FW_POP(0x22):
+    case FW_POP(0x23):
+        i = FW_TB_IDX;
+        v = i <= 36 ? FW_TB_TEXT(i) : 0;
+        p = line_put(line_put(p, end, FW_FOCUS == 3 ? "^v Timebase " : "Timebase "), end, v ? v : "-");
+        v = fw_hpos_text();
+        if (v[0] == 'T' && v[1] == ':')
+            v += 2;
+        p = line_put(line_put(p, end, FW_FOCUS == 3 ? "   <> Position " : "   Position "), end, v);
+        break;
+    case 0x19:
+    case FW_POP(0x24):
+        p = line_put(line_put(p, end, FW_FOCUS == 0 ? "^v Trigger level " : "Trigger level "), end, fw_trig_level_text());
+        break;
     }
     *p = 0;
     menu_fill(fb, 4, y - 1, 312, 14, 2);
@@ -1439,6 +1490,7 @@ void sm_reset(void)
 {
     P.mode = PM_NONE;
     P.skips = 0;
+    P.key = P.held = 0;
 }
 
 /* ---- the actions of the Save list and the Service list, run from the main loop --------------- */
@@ -1634,10 +1686,12 @@ static int row_repeats(unsigned id, unsigned row)
 {
     switch (id) {
     case SM_TRIGGER:
-        return row == T_LEVEL;
+        return row_of(id, row) == T_LEVEL;
     case SM_CHANNEL:
+        row = row_of(id, row);
         return row == C_POS || row == C_USER;
     case SM_HORI:
+        row = row_of(id, row);
         return row == H_TIME || row == H_POS;
     case SM_MEASURE:
         return row >= M_CA && row <= M_CAB;
@@ -1701,8 +1755,51 @@ static void svc_tick(menu_state_t *st)
     }
 }
 
+/* 1 = a tap of this list's key gives the arrows to the trace (see HOLD_MS above) */
+static int arrows_first(unsigned list)
+{
+    return list - SM_TRIGGER <= SM_HORI - SM_TRIGGER && !(sm_style() & STYLE_LIST);
+}
+
+static unsigned hold_list(int key)                /* the list of one of the three keys, 0 = another key */
+{
+    unsigned list = key_list(key);
+    return list <= SM_HORI ? list : 0;
+}
+
+void sm_hold_next(int key)
+{
+    if (hold_list(key) && sm_on() && !(FW_CONFIRM & 1)) {
+        P.key = hold_list(key) & 3u;
+        P.held = HOLD_OPEN;
+    }
+}
+
+/* Main loop, every pass: a menu key that has been down for HOLD_MS. The latch holds it from the first scan that sees it to
+ * the one that hands it on, and is empty for a pass between two presses. */
+static void hold_tick(const menu_state_t *st)
+{
+    int k = FW_KEY_LATCH;
+    unsigned list = hold_list(k);
+    uint8_t now = (uint8_t)(FW_MS >> 5);
+    if (P.held == HOLD_OPEN && FW_KEY_REMOTE)     /* on its way to the key task */
+        return;
+    if (list != P.key) {
+        P.key = list & 3u;
+        P.held = HOLD_NO;
+        sm_since = now;
+        return;
+    }
+    if (P.held || !arrows_first(list) || !sm_on() || (uint8_t)(now - sm_since) < HOLD_MS / 32u || !key_real(k) ||
+        (unsigned)sm_shown(st) == list || (FW_CONFIRM & 1) || FW_KEY_REMOTE)
+        return;
+    P.held = HOLD_OPEN;
+    FW_KEY_REMOTE = (uint8_t)k;
+}
+
 void sm_tick(menu_state_t *st)
 {
+    hold_tick(st);
     /* the arrow that closed a list has been let go (the scan cleared its pacing): forget it */
     if (!(st->flags & MENU_OPEN) && st->top == SM_HELD && !(FW_KEY_LATCH == KEY_RIGHT && FW_KEY_FIRST))
         st->top = 0;
@@ -1806,6 +1903,10 @@ int sm_list_key(menu_state_t *st, int key)
 {
     unsigned id = (unsigned)sm_shown(st);
     int soft = key >= 1 && key <= 4;
+    if (P.held == HOLD_DONE && hold_list(key) == P.key) {   /* the release of a key that was held and has opened its list */
+        P.held = HOLD_NO;
+        return 1;
+    }
     if (kp_where() == KP_SCOPE) {                 /* the pad over the MULTIMETER list (keypad.c): the arrows, Back and Save are its */
         if (id == SM_METER && FW_MODE == 0) {
             if (soft)
@@ -1939,9 +2040,35 @@ int sm_dmm_key(menu_state_t *st, int key)
     return sm_list_key(st, key);                  /* the arrows, F1..F4, Back in About / Service; any other key is the stock handler's */
 }
 
+/* Hori, CH or Trigger tapped with Menu keys = Arrows first: the stock handler (the arrow focus, the menu, CH again = the other
+ * channel), its bar hidden before anything draws it, and the line. The stock CH key changes the channel only with its menu
+ * current and its bar showing: if another menu was opened since, it is called once more. */
+static void menu_tap(menu_state_t *st, int key, unsigned target, int again)
+{
+    if (st->flags & MENU_OPEN)
+        sm_close(st);
+    if (again) {
+        if (FW_MENU_CUR != 1)
+            fw_scope_key(key);
+        FW_MENU_VISIBLE = 1;
+    }
+    fw_scope_key(key);
+    fw_menu_showhide(0);
+    fw_popup_clear();                             /* (its legend, or "Channel n is off" whichever of the three it was) */
+    P.id = target == SM_TRIGGER ? 0x19 : target == SM_CHANNEL ? 0x17 : 0x18;
+    P.mode = PM_TIMED;
+    P.until = (uint16_t)(now16() + QUICK_MS / 16u);
+    fw_redraw_focus();
+    fw_redraw_status();
+    fw_redraw_wave();
+}
+
 int sm_menu_key(menu_state_t *st, int key)
 {
     unsigned id = (unsigned)sm_shown(st), target = key_list(key);
+    int held = P.held == HOLD_OPEN && P.key == target;
+    if (held)
+        P.held = HOLD_DONE;
     if (!target || !(target == SM_SYSTEM ? sm_sys() : sm_on())) {
         /* Not a menu key of ours, or the lists are off: the caller runs the stock handler, with
          * nothing of ours on the stack. Run/Stop does not touch the stock menu; every other key
@@ -1959,6 +2086,16 @@ int sm_menu_key(menu_state_t *st, int key)
          * handler is back, so that the popup is on the bottom line in the frame of this very pass. */
         return !id && sm_on() && ((key >= KEY_UP && key <= KEY_RIGHT) || key == KEY_CHORD_H || key == KEY_CHORD_V) ? 2 : 0;
     }
+    if (held && id == target)                     /* (over USB: its list is open already) */
+        return 1;
+    if (!held && id != target && arrows_first(target) && !decode_plot()) {
+        static const uint8_t focus[4] = {0xFF, 0, 1, 3};     /* by SM_*: what the arrows act on after the stock key */
+        int there = !id && !FW_MENU_VISIBLE && FW_FOCUS == focus[target];
+        if (!there || target == SM_CHANNEL) {
+            menu_tap(st, key, target, there);
+            return 1;
+        }
+    }
     if (id)
         FW_MENU_VISIBLE = 1;                      /* the list stands in for the stock bar (see the top of the file) */
     fw_scope_key(key);
@@ -1974,8 +2111,8 @@ int sm_menu_key(menu_state_t *st, int key)
             /* the list of a channel that is off: it says so, with the way to the other channel,
              * and stands on the row that switches this one on */
             set_note(st, N_CH1_OFF + (unsigned)ch_sel());
-            st->sel = C_ON;
-            st->top = C_ROWS - MENU_VISIBLE_ROWS;
+            st->sel = sm_style() & STYLE_LIST ? C_ON : 0;     /* (the last row, or the first: row_of) */
+            st->top = st->sel ? C_ROWS - MENU_VISIBLE_ROWS : 0;
         }
         fw_redraw_wave();
     } else if (id) {                              /* the stock handler hid its menu: the same key again */
@@ -1996,14 +2133,14 @@ static menu_state_t laid_out(const menu_state_t *st, int full)
 
 void sm_draw_menu(const menu_state_t *st, const menu_def_t *def, uint8_t *fb)
 {
-    menu_state_t t = laid_out(st, FW_SET_STYLE == 1);
+    menu_state_t t = laid_out(st, sm_style() & STYLE_FULL);
     menu_draw(&t, def, fb);
 }
 
 void sm_draw(const menu_state_t *st, uint8_t *fb)
 {
     unsigned id = SM_LIST(st), note = SM_NOTE(st);
-    menu_state_t t = laid_out(st, FW_SET_STYLE == 1 || id == SM_SERVICE);   /* Service: always the full width, for what its rows say */
+    menu_state_t t = laid_out(st, (sm_style() & STYLE_FULL) || id == SM_SERVICE);   /* Service: always the full width, for what its rows say */
     if (!id)
         return;
     menu_draw(&t, sm_def(id), fb);

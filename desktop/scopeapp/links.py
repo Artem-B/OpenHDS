@@ -13,6 +13,7 @@ only lists the bus - it opens nothing and sends nothing - and it too asks `safet
 """
 import datetime
 import os
+import sys
 import weakref
 
 from scopelink import Link, SimTransport
@@ -84,6 +85,11 @@ class UsbPresence:
 
     def drive(self):
         return _on_usb(DRIVE_ID)
+
+
+def usb_name():
+    """The scope's USB number and what it is reached through, for the Device page."""
+    return "USB %04x:%04x" % CONTROL_ID + (" · WinUSB" if sys.platform == "win32" else " · libusb")
 
 
 def _on_usb(ids):

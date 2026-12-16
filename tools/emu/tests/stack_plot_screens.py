@@ -5,6 +5,7 @@ from tools.emu.tests.bode_shots import Circuit
 def base(pkg):
     m = Machine(pkg)
     m.scpi(":ACQuire:DEPMem 8K"); m.scpi(":CH2:DISPlay ON"); m.scpi(":DECode X 1"); m.wait_ms(800)
+    m.wr(0x20001E4D, bytes([2]))         # Menu keys = List first (step 68): the Hori key below opens its list (an older build reads it as the side panel)
     m.paint_stack(); m.wait_ms(1500)
     return m
 m = base('fw/build/step57/Scope.upp')

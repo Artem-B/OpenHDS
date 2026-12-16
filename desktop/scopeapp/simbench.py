@@ -46,9 +46,9 @@ from scopelink import Record, SimScope
 
 from . import simscreen, synth
 
-CURRENT_BUILD = 29977833           # the patch build the simulated scope of `--sim` reports: the latest release
-#                                    (build-29977833, 2026-12-14): files of its drive over USB (`:MEMory? D`, from this
-#                                    build on), the FFT and Bode row of the Horizontal list (from 29927956 on), what
+CURRENT_BUILD = 30214084           # the patch build the simulated scope of `--sim` reports: the latest release
+#                                    (2026-12-16): keys held over USB (from this build on), files of its drive
+#                                    over USB (`:MEMory? D`, from 29977833 on), the FFT and Bode row of the Horizontal list (from 29927956 on), what
 #                                    the scope says it has (`:DECode? C`, menu rows
 #                                    `:DECode? R`, from 29350435 on), the flash read named there (`:MEMory? F`, from
 #                                    29359584 on), the mode Modbus (from 29355032 on), sensors (from 29202363 on), own

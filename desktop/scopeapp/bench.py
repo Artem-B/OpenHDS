@@ -202,6 +202,7 @@ class Bench(OtherScreens, InstrumentPanels, ThemePage, BenchFiles, QtCore.QObjec
         rv = self.window.remote
         rv.refreshAsked.connect(self.remote.refresh)
         rv.keyAsked.connect(self.remote.press)
+        rv.keyHeld.connect(self.remote.hold)
         rv.autoRefreshChanged.connect(lambda on: setattr(self.remote, "auto_refresh", on))
         rv.saveAsked.connect(self.save_screen)
         self.remote.changed.connect(self._show_remote)

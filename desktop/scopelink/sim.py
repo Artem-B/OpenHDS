@@ -138,6 +138,7 @@ FFT_WINDOWS = ("Hann", "Rect", "Blackman")    # the FFT's options in the order o
 FLASH_BUILD = 29354375                   # the first build that answers `:MEMory? F <start> <count>` (the flash read)
 FLASH_CAPS_BUILD = 29359584              # the first build whose `:DECode? C` names it: `flash` behind CAPS_HAS
 FLASH_SIZE = 0x80000                     # the chip's internal flash, 512 KB (fw FW_FLASH_SIZE)
+HOLD_BUILD = 30197997                    # the first build that takes `:DECode KEY 106` / `107` / `117`, a menu key held down
 FILES_BUILD = 29977833                   # the first build that answers `:MEMory? D <piece> <name>` (a file of the drive) and
 #                                          names it in `:DECode? C`: `files` behind `flash`
 FILE_PIECE = 32768                       # the bytes of one piece of a file (fw FILE_PIECE)
@@ -1232,12 +1233,14 @@ class SimScope:
         self.disappear(self.reboot_seconds if self.realistic else None)
 
     def _remote_key(self, w):
-        """:DECode KEY <n> (remote_key): 1..18 but not 9, System, whose menu holds the factory reset."""
+        """:DECode KEY <n> (remote_key): 1..18 but not 9, System, whose menu holds the factory reset; and 106, 107,
+        117, CH, Hori and Trigger held down."""
         n, rest = _arg_num(w, 3)
-        if rest or n < 1 or n > 18 or n == 9:
+        held = n in (106, 107, 117) and self.build is not None and self.build >= HOLD_BUILD
+        if rest or n < 1 or n == 9 or (n > 18 and not held):
             return
         self.keys.append(n)
-        self._press(n)
+        self._press(n % 100)
 
     def _set_colour(self, w):
         """:DECode COLour <n> <hhhh> (set_colour): n = 3..16, then exactly four hex digits and the end."""

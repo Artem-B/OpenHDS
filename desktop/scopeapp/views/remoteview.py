@@ -12,6 +12,7 @@ from ..widgets.basic import Check, IconLabel, button, frame, hbox, heading, labe
 from ..widgets.dialog import Bar
 from .chrome import StatusLine
 
+HOLD_MS = 500                                       # the mouse button this long on CH, Hori or Trigger is the key held down
 SCALE = 2                                           # the picture is shown at exactly twice its size
 SHOWN_KEYS = 6
 ARROWS = {"Up": ("up", 0, 1), "Left": ("left", 1, 0), "Down": ("down", 1, 1), "Right": ("right", 1, 2)}
@@ -112,6 +113,7 @@ class RemoteView(QtWidgets.QWidget):
     autoRefreshChanged = QtCore.Signal(bool)
     saveAsked = QtCore.Signal()
     keyAsked = QtCore.Signal(int)
+    keyHeld = QtCore.Signal(int)            # the mouse button held on CH, Hori or Trigger: HOLD_MS, while it is still down
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -213,7 +215,8 @@ class RemoteView(QtWidgets.QWidget):
             btn = self._key(key, "arrowkey", icon)
             pad.addWidget(btn, r, c)
         arrows.addLayout(pad)
-        arrow_note = label("One press is one step of whatever the menu on the scope's screen has in focus.", 12, theme.MUTED)
+        arrow_note = label("One press is one step of what the line on the scope's screen names, or of the list that is open. "
+                           "Hold CH, Hori or Trigger for its list.", 12, theme.MUTED)
         arrow_note.setWordWrap(True)
         arrows.addWidget(arrow_note, 1)
         inner.addLayout(arrows)
@@ -248,9 +251,38 @@ class RemoteView(QtWidgets.QWidget):
             btn.setIcon(theme.qicon(icon, 14))
             btn.setIconSize(QtCore.QSize(14, 14))
         btn.setFocusPolicy(QtCore.Qt.NoFocus)                # the view keeps the focus, for its keyboard keys
-        btn.clicked.connect(lambda checked=False, n=key.number: self.keyAsked.emit(n))
+        if key.number in keys.HELD:
+            self._holds(btn, key.number)
+        else:
+            btn.clicked.connect(lambda checked=False, n=key.number: self.keyAsked.emit(n))
         self.key_buttons[key.number] = btn
         return btn
+
+    def _holds(self, btn, number):
+        """A click is the key, the mouse button held for HOLD_MS is the key held down (once, and the click that ends it is
+        nothing more)."""
+        timer = QtCore.QTimer(btn)
+        timer.setSingleShot(True)
+        timer.setInterval(HOLD_MS)
+        sent = []
+
+        def down():
+            sent.clear()
+            timer.start()
+
+        def long():
+            sent.append(number)
+            self.keyHeld.emit(number)
+
+        def click(checked=False):
+            timer.stop()
+            if not sent:
+                self.keyAsked.emit(number)
+            sent.clear()
+        btn.pressed.connect(down)
+        btn.released.connect(timer.stop)
+        timer.timeout.connect(long)
+        btn.clicked.connect(click)
 
     # ---- showing ----
 

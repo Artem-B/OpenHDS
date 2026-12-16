@@ -2,8 +2,11 @@
 
 Colours are the mockups' exact values (analysis/mockups/app). The mockups ask for Inter and
 JetBrains Mono; where those are not installed the nearest fonts that are take their place (Segoe
-UI, Cascadia Mono, Consolas).
+UI, Cascadia Mono, Consolas). Linux has none of these for certain, and what it falls back to is wider, so that texts are
+cut short: there the app brings the two itself (fonts/, both under the SIL Open Font License; load_fonts).
 """
+import os
+
 from PySide6 import QtCore, QtGui, QtSvg
 
 BG, PANEL, RAIL, PLOT, INPUT = "#05080b", "#0d1319", "#0a0f14", "#020406", "#05080b"
@@ -22,7 +25,8 @@ FAMILY_COLOURS = {"rdm": RDM, "dmx": TEXT, "other": TEXT, "event": TEXT}
 STATE_COLOURS = {"ok": GREEN, "bad": RED, "part": MUTED}
 
 _UI_WANTED = ("Inter", "Segoe UI", "Helvetica Neue", "Arial")
-_MONO_WANTED = ("JetBrains Mono", "Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Courier New")
+_MONO_WANTED = ("JetBrains Mono", "JetBrains Mono NL", "Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Courier New")
+FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 _families = {}
 
 ICONS = {
@@ -64,6 +68,16 @@ def _family(wanted, key):
         have = set(QtGui.QFontDatabase.families())
         _families[key] = next((name for name in wanted if name in have), wanted[-1])
     return _families[key]
+
+
+def load_fonts():
+    """The fonts in FONT_DIR, for this program only. Not on Windows, which has the ones the app is laid out with."""
+    if os.name == "nt" or not os.path.isdir(FONT_DIR):
+        return
+    for name in sorted(os.listdir(FONT_DIR)):
+        if name.endswith(".ttf"):
+            QtGui.QFontDatabase.addApplicationFont(os.path.join(FONT_DIR, name))
+    _families.clear()                           # (a family asked for before this was chosen without them)
 
 
 def ui_family():

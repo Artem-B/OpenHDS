@@ -1,8 +1,8 @@
 # Setting up
 
 From a fresh checkout to a built firmware package, the tests, the emulator and the desktop app. Everything was
-developed on Windows 10; the paths and the USB driver below are for Windows. The parts that do not touch USB
-(host tests, patch tool, emulator) need nothing Windows-specific.
+developed on Windows 10; the paths and the USB driver below are for Windows. The desktop app, the emulator, the host
+tests and the patch tool run on Linux too: see [On Linux](#on-linux) at the end.
 
 If you only want to install the patch on your scope, you do not need any of this: see
 [release/INSTALL.md](../release/INSTALL.md).
@@ -130,3 +130,13 @@ base address `0x0800C800`, with `OwonSetup.java` as pre-script (arguments: the t
 chip registers first, then `extracted/sram_init.bin`) and `ExportDecomp.java` as post-script (arguments: the
 output C file and the function list). The notes refer to routines by their Ghidra names (`FUN_0803FE94`), so
 your decompile lines up with them. Keep the output out of the repository: `.gitignore` lists `*_decomp.c`.
+
+## On Linux
+
+- **The desktop app:** [desktop/README.md](../desktop/README.md#on-linux), with the USB rule that takes the place of the
+  WinUSB driver.
+- **The emulator:** `python3 -m venv ~/openhds && ~/openhds/bin/pip install unicorn capstone pillow`, then the commands
+  of step 5 with that Python. The same package gives the same pictures as on Windows, pixel for pixel.
+- **The firmware build and its checks** need the Arm GNU toolchain on the PATH (step 1).
+- **The command-line USB tools** (`tools/scope_usb.py` and others) work once the USB rule is installed.
+  `tools/usb_update.py` is for Windows; on Linux install a package from the desktop app.

@@ -9,11 +9,13 @@ write() is the only way out, and it refuses everything that is not a Command who
 gate, so no caller can put a raw string on the wire. A transport is used by one thread (the link's
 worker).
 
-UsbTransport follows tools/scope_usb.py: pyusb with the libusb_package backend on the WinUSB driver,
-device 5345:1234, bulk OUT 0x01 / IN 0x81, raw ASCII with no terminator. pyusb is imported only
+UsbTransport follows tools/scope_usb.py: pyusb with the libusb_package backend (on Windows through the WinUSB driver, on
+Linux through usbfs, which the udev rule desktop/linux/70-openhds.rules opens for the user), device 5345:1234, bulk OUT 0x01 / IN 0x81, raw ASCII with no terminator. pyusb is imported only
 when a UsbTransport is created. The tests use a stand-in for pyusb. On the scope (2026-12-01) it has
 opened the device and carried the identity gate, line queries, the header and the screen frames.
 """
+import errno
+import sys
 import time
 
 from . import gate
@@ -21,6 +23,8 @@ from .errors import GateError, TransportError
 from .table import Command
 
 VID, PID = 0x5345, 0x1234
+NO_ACCESS = ("the scope is there, but this user is not allowed to open it. Install the udev rule 70-openhds.rules (the app's "
+             "Linux folder has it, with how to in its first lines), then unplug the scope and plug it in again")
 
 
 class Transport:
@@ -66,12 +70,22 @@ class UsbTransport(Transport):
         self._timeout_error = getattr(usb_core, "USBTimeoutError", None)
         self._dev = usb_core.find(idVendor=VID, idProduct=PID, backend=backend)
         if self._dev is None:
-            raise TransportError("scope not found - plugged in, in PC-connection (HID) mode, and on the WinUSB driver?")
+            raise TransportError("scope not found - plugged in, in PC-connection (HID) mode"
+                                 + (", and on the WinUSB driver?" if sys.platform == "win32" else "?"))
+        self._let_go_kernel(usb_core)
         try:
             self._dev.set_configuration()
         except usb_core.USBError:
             pass                               # WinUSB already has the (only) configuration selected
-        interface = self._dev.get_active_configuration()[(0, 0)]
+        try:
+            interface = self._dev.get_active_configuration()[(0, 0)]
+        except usb_core.USBError as e:
+            number = getattr(e, "errno", None)
+            why = NO_ACCESS if number == errno.EACCES and sys.platform != "win32" else \
+                "another program has the scope open: close it first" if number == errno.EBUSY else \
+                f"the scope could not be opened: {e}"
+            self._util.dispose_resources(self._dev)
+            raise TransportError(why) from e
 
         def endpoint(direction):
             return usb_util.find_descriptor(
@@ -80,6 +94,17 @@ class UsbTransport(Transport):
         if self._out is None or self._in is None:
             raise TransportError("the device has no bulk IN / OUT endpoint pair")
         self._packet = int(getattr(self._in, "wMaxPacketSize", 64) or 64)
+
+    def _let_go_kernel(self, usb_core):
+        """Linux: a kernel driver that has taken the interface must let go before a program can have it. (None does with
+        the scope as it is: its interface is of class 5.)"""
+        if not sys.platform.startswith("linux") or not hasattr(self._dev, "is_kernel_driver_active"):
+            return
+        try:
+            if self._dev.is_kernel_driver_active(0):
+                self._dev.detach_kernel_driver(0)
+        except (usb_core.USBError, NotImplementedError):
+            pass                               # the next call says what is wrong
 
     def _device(self):
         if self._dev is None:

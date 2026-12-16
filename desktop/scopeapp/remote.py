@@ -186,9 +186,16 @@ class Remote(QtCore.QObject):
         self.changed.emit()
         return record
 
-    def press(self, number):
-        """User: press key `number` on the scope. False when it was not sent."""
+    def hold(self, number):
+        """User: hold key `number` down (CH, Hori, Trigger: their list)."""
+        return self.press(number, held=True)
+
+    def press(self, number, held=False):
+        """User: press key `number` on the scope. False when it was not sent. held: the key held down, on a build that
+        knows the difference; on an older one the key as it is."""
         key = keys.BY_NUMBER.get(number)
+        build = self.client.identity.build if self.client.connected else None
+        held = held and number in keys.HELD and build is not None and build >= keys.HOLD_BUILD
         if key is None or keys.refusal(number):
             self._record(key.name if key else f"key {number}", "not sent · this key is not offered", "not sent")
             return False
@@ -200,10 +207,10 @@ class Remote(QtCore.QObject):
         if asks and not self.confirm(key.name, QUESTIONS.get(number, f"{key.what}. Send the key?")):
             self._record(key.name, "not sent · you chose Cancel", "not sent")
             return False
-        record = self._record(key.name, "waiting: goes out when the picture is in" if self.reading else "on its way",
+        record = self._record(key.name + (", held" if held else ""), "waiting: goes out when the picture is in" if self.reading else "on its way",
                               "waiting")
         try:
-            self.client.set(keys.PATH, keys.value(number),
+            self.client.set(keys.PATH, keys.value(number, held),
                             lambda value, error, seconds: self._key_sent(record, error, seconds), confirmed=asks)
         except ScopeLinkError as e:
             record.state, record.text = "failed", f"not sent · {e}"

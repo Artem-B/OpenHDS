@@ -4,7 +4,7 @@ with no scope and no session, the list of saved sessions. The pages are filled w
 spectrumpage (the spectrum of the capture on show), slotspage (DMX), rdmpage (RDM: transactions and
 devices), recorderpage (the long-run recorder), scopelogpage (the packet log the scope itself keeps).
 """
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from .. import theme, units
 from ..readings import Reading
@@ -494,7 +494,7 @@ class SessionsPage(QtWidgets.QWidget):
 
 class _Caption(QtWidgets.QLabel):
     """The line at the right of the tab bar. It takes the room the tabs leave; a text that does not
-    fit is shortened with an ellipsis. text() is the whole text, shown() what is painted."""
+    fit is drawn a pixel or two smaller if it then does, else shortened with an ellipsis. text() is the whole text, shown() what is painted."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -519,7 +519,14 @@ class _Caption(QtWidgets.QLabel):
         self._fit()
 
     def _fit(self):
-        fitted = self.fontMetrics().elidedText(self._whole, QtCore.Qt.ElideRight, max(0, self.width()))
+        room = max(0, self.width())
+
+        def in_size(size):                      # (elidedText itself is asked: an advance is rounded to whole pixels)
+            return QtGui.QFontMetrics(theme.mono_font(size)).elidedText(self._whole, QtCore.Qt.ElideRight, room)
+        size = next((size for size in (12, 11, 10) if in_size(size) == self._whole), 12)
+        if size != self.font().pixelSize():
+            self.setFont(theme.mono_font(size))
+        fitted = in_size(size)
         if fitted != super().text():
             super().setText(fitted)
         self.setToolTip(self._whole if fitted != self._whole else "")

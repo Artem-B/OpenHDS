@@ -246,7 +246,9 @@ class DecodeArg:
     COLour <3..16> <hhhh>    one palette entry, RGB565 as exactly four hex digits (upper case here)
     KEY <n>                  one press and release of a key: 1-4 soft keys, 5 Mode, 6 CH, 7 Hori, 8 Back,
                              10 Save, 11 up, 12 down, 13 left, 14 right, 15 Measure, 16 Auto, 17 Trigger,
-                             18 Run/Stop. Not 9, System: its menu holds the factory reset.
+                             18 Run/Stop. Not 9, System: its menu holds the factory reset. 106, 107 and 117 are CH,
+                             Hori and Trigger held down: their list opens (builds from HOLD_BUILD on; an older one
+                             leaves them alone, and opens the list at the plain key)
     SENsor <word> [<value>]  one setting of the multimeter's sensors and limit alarm (builds from 29202363 on; an
                              older build from 29186088 knows some, one from before reads it as STOP): the words of
                              scopelink.sensors, spelled as there; SCOPE ON|OFF (Show on screen) from 29255684 on"""
@@ -263,7 +265,7 @@ class DecodeArg:
         "BAUD": ("AUTO", "9600", "19200", "38400", "57600", "115200", "125000", "250000", "500000", "1000000"),
         "FORMAT": tuple(f + i for i in ("", "I") for f in ("8N1", "8N2", "8E1", "8O1", "7E1", "7O1")),
         "THEme": tuple(str(n) for n in range(16)),                 # the slot words: _theme_word
-        "KEY": tuple(str(k) for k in range(1, 19) if k != 9),      # exactly what remote_key() accepts
+        "KEY": tuple(str(k) for k in (*range(1, 19), 106, 107, 117) if k != 9),      # exactly what remote_key() accepts
         "X": ("0", "1"),               # Screen memory: 0 Full, 1 Strips (builds from 28892151 on). The firmware's other
         #                                numbers are bench runs (timing, experiments) and are not for an app
     }
@@ -357,6 +359,7 @@ class FlashRange:
 
 
 # `:MEMory? D <piece> <name>`: a file of the scope's drive (fw/decode_ui.c file_send, docs/SCPI.md)
+HOLD_BUILD = 30197997           # the first build that takes `:DECode KEY 106` / `107` / `117`, a menu key held down
 FILES_BUILD = 29977833          # the first build that answers it; its `:DECode? C` names it (has=...,files)
 FILE_PIECE = 32768              # the bytes of one piece; a shorter piece is the file's last
 FILE_PIECES = 256               # the pieces of the largest file there can be: the drive is 8 MB

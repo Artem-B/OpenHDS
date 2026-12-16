@@ -11,6 +11,7 @@ from scopelink.errors import BadArgument
 from scopelink import table as command_table
 from scopeapp import keys, screenshot, simbench
 from scopeapp.remote import Remote
+from scopeapp.views import remoteview
 
 
 def sent(sim):
@@ -158,6 +159,51 @@ class Controller(ah.AppCase):
         self.assertTrue(remote.press(16))
         ah.pump(lambda: sim.keys == [16])
         self.assertIn(":DECode KEY 16", sent(sim))
+
+    def test_a_key_held_down_is_its_own_command(self):
+        """CH, Hori and Trigger held open their list (firmware step 68): a remote key has no length, so KEY 106 / 107 / 117."""
+        sim = simbench.BenchSim(realistic=False)
+        sim.build = keys.HOLD_BUILD
+        remote, client, sim = self.remote(sim)
+        self.assertEqual(sorted(keys.HELD), [6, 7, 17])
+        for number in (6, 7, 17):
+            self.assertTrue(remote.press(number, held=True))
+        ah.pump(lambda: sim.keys == [106, 107, 117])
+        self.assertEqual([r.name for r in remote.sent], ["Trigger, held", "Hori, held", "CH, held"])
+        self.assertEqual(self.asked, [])
+        self.assertTrue(remote.press(6))                         # a click stays a click
+        ah.pump(lambda: sim.keys[-1] == 6)
+
+    def test_an_older_build_gets_the_plain_key(self):
+        """It opens the list on the press already, and leaves KEY 106 alone."""
+        sim = simbench.BenchSim(realistic=False)
+        sim.build = keys.HOLD_BUILD - 1
+        remote, client, sim = self.remote(sim)
+        self.assertTrue(remote.press(6, held=True))
+        ah.pump(lambda: sim.keys == [6])
+        self.assertEqual(remote.sent[0].name, "CH")
+
+    def test_the_mouse_button_held_on_a_key(self):
+        view = remoteview.RemoteView()
+        asked, held = [], []
+        view.keyAsked.connect(asked.append)
+        view.keyHeld.connect(held.append)
+        btn = view.key_buttons[6]
+        btn.click()
+        self.assertEqual((asked, held), ([6], []))
+        btn.pressed.emit()
+        ah.pump(lambda: held == [6])                             # while it is down
+        btn.released.emit()
+        btn.clicked.emit()                                       # the click that ends it is no second key
+        self.assertEqual((asked, held), ([6], [6]))
+        btn.click()
+        self.assertEqual((asked, held), ([6, 6], [6]))
+        btn.pressed.emit()                                       # let go outside the button: nothing is sent
+        btn.released.emit()
+        ah.pump_for(0.7)
+        self.assertEqual((asked, held), ([6, 6], [6]))
+        self.assertIn("Hold", btn.toolTip())
+        self.assertNotIn("Hold", view.key_buttons[15].toolTip())
 
     def test_system_is_never_sent(self):
         remote, client, sim = self.remote()

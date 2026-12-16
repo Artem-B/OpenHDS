@@ -224,7 +224,7 @@ real filter has not been measured yet: read the numbers with that in mind and te
 Two results are easier to read as a plot than as a trace over the scope picture: a spectrum, and a circuit's gain and
 phase over frequency. Each has a screen of its own that takes the place of the scope screen, as XY mode does.
 
-**Open one:** **Hori**, the row **XY / FFT / Bode**, left or right: Off, XY, FFT, Bode. (A model without a generator
+**Open one:** the Horizontal list (**Hori** held, or tapped twice), the row **XY / FFT / Bode**, left or right: Off, XY, FFT, Bode. (A model without a generator
 has no Bode: its row reads XY / FFT.) **Back** returns to the scope screen. Choosing a screen also sets the decoder's
 Mode to FFT or Bode.
 

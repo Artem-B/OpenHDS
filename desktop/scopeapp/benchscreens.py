@@ -129,8 +129,8 @@ class OtherScreens:
             if self.client.make_drives is not None:
                 self._drives = self.client.make_drives()
             else:
-                from .drive import WindowsDrives
-                self._drives = WindowsDrives()
+                from . import drive
+                self._drives = drive.for_this_pc()
         if self.updater is not None:
             self.updater.close()
             self.updater.deleteLater()

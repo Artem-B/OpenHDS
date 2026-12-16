@@ -11,7 +11,7 @@ import numpy as np
 
 import helpers
 from scopelink import parsers, table
-from scopelink.sim import TEST_GONE_BUILD, SimScope, SimTransport
+from scopelink.sim import HOLD_BUILD, TEST_GONE_BUILD, SimScope, SimTransport
 from scopelink.table import TABLE, Reply, build_query, build_set
 
 
@@ -655,6 +655,15 @@ class Patch(unittest.TestCase):
         sim.feed(b":DECode key 16")                              # Auto; the firmware folds the case of the word
         self.assertEqual(sim.keys, [18, 18, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 17, 16])
         self.assertEqual((sim.crashes, sim.take()), ([], b""))
+
+    def test_a_key_held_down(self):
+        """KEY 106 / 107 / 117 = CH, Hori, Trigger held (builds from HOLD_BUILD on; an older one leaves them alone)."""
+        for build, kept in ((HOLD_BUILD, [106, 107, 117]), (HOLD_BUILD - 1, [])):
+            sim = SimScope()
+            sim.build = build
+            for word in (b"KEY 106", b"KEY 107", b"KEY 117", b"KEY 105", b"KEY 109", b"KEY 118", b"KEY 206"):
+                sim.feed(b":DECode " + word)
+            self.assertEqual(sim.keys, kept)
 
     def test_the_firmware_refuses_the_system_key_and_what_is_no_key(self):
         """remote_key(): `if (*w || n < 1 || n > 18 || n == 9) return;` - 9 is System (factory reset in its menu)."""

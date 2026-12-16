@@ -321,9 +321,9 @@ __attribute__((naked, noinline, unused)) static const char *fw_cursor_volt_text(
  * setup copies (0x08040400). No stock instruction addresses +0x1EC..+0x1EF: checked over the whole
  * image for constant base + offset, register-indexed arrays and the generator-block pointer
  * (highest offset +0x1E1); the stock menus and SCPI handlers never see them.
- * 0 or anything unknown = stock palette / side layout. */
+ * 0 or anything unknown = stock palette / side layout, the menu keys "Arrows first". */
 #define FW_SET_THEME      (*(volatile uint8_t *)FWA(0x20001E4C))   /* 1..4 = theme (theme.h) */
-#define FW_SET_STYLE      (*(volatile uint8_t *)FWA(0x20001E4D))   /* 1 = the settings list full width */
+#define FW_SET_STYLE      (*(volatile uint8_t *)FWA(0x20001E4D))   /* 0..3: bit 0 = the lists full width, bit 1 = Menu keys "List first" (step 68); read it with sm_style() */
 /* +0x1EE, from the same scan: 1 = the Trigger / CH / Hori / Measure / Save / System keys open the
  * stock soft-key menus and the stock popups are left as they are; anything else (0 after an
  * install) = our lists, and one-line stock popups on the bottom line of the plot */

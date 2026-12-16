@@ -3,8 +3,8 @@
     python tools/emu/tests/cursor_bar.py [PACKAGE]        (default fw/build/usb/Scope.upp)
 
 With no list open and cursors on, the bottom edge of the plot holds the bar: the type and the readings A, B and
-their difference; F1 steps the type, F2 / F3 / F4 give the arrows to cursor A / B / both. Checked here on the real
-program: the stock cursor state after each key, that an arrow moves only the chosen cursor, that the bar's pixels
+their difference; F1 steps the type, F2 / F3 / F4 give the arrows to cursor A / B / both. With cursors off F4 steps the
+trigger sweep (step 67). Checked here on the real program: the stock cursor state after each key, that an arrow moves only the chosen cursor, that the bar's pixels
 change with it, that the bar is the same with Screen memory = Strips and Full, that it is gone with cursors off, and
 how deep the stack goes. Pictures: analysis/quick_keys/emu_bar/."""
 import os
@@ -16,6 +16,7 @@ PKG = sys.argv[1] if len(sys.argv) > 1 else 'fw/build/usb/Scope.upp'
 OUT = 'analysis/quick_keys/emu_bar'
 TYPE, MODE, SEL, FOCUS = 0x20001D51, 0x2000024C, 0x20002540, None
 TIME = (0x20002520, 0x20002528)
+SWEEP = 0x20001CD3                               # 0 auto, 1 normal, 2 single
 os.makedirs(OUT, exist_ok=True)
 bad = []
 
@@ -44,6 +45,17 @@ def run(strips):
     off = m.screenshot()
     off.save(f"{OUT}/{tag}_0_off.png")
     check(m.rd8(TYPE) == 3, f"{tag}: cursors are off at the start (type {m.rd8(TYPE)})")
+    start = m.rd8(SWEEP)                         # F4 with cursors off (step 67): Auto, Normal, Single, Auto
+    steps, lines = [], []
+    for k in range(3):
+        m.key(4, settle_ms=700)
+        steps.append(m.rd8(SWEEP))
+        shot = m.screenshot()
+        shot.save(f"{OUT}/{tag}_f4_{k + 1}.png")
+        lines.append(bar(shot))
+    check(start == 0 and steps == [1, 2, 0] and len(set(lines)) == 3, f"{tag}: F4 steps the sweep from {start}: {steps}, and the name on the line each time")
+    m.wait_ms(3600)
+    check(bar(m.screenshot()) == bar(off), f"{tag}: 3.6 s later the line is empty again")
     m.key(2, settle_ms=700)                      # F2: cursors on, CH1 voltage
     on = m.screenshot()
     on.save(f"{OUT}/{tag}_1_ch1.png")
