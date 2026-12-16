@@ -183,7 +183,7 @@ class Controller(ah.AppCase):
         self.assertEqual(remote.picture.pixelColor(5, 5).getRgb()[:3], (0, 0, 255))
 
     def test_a_key_pressed_while_a_picture_is_read_waits_for_it_and_gets_its_own_picture(self):
-        sim = simbench.BenchSim(realistic=True, speed=40)        # a picture takes 5.5 / 40 s
+        sim = simbench.BenchSim(realistic=True, speed=40)        # a picture takes 5.5 / 40 s (the simulator's, as on builds before 30018518)
         remote, client, sim = self.remote(sim)
         remote.refresh()
         self.assertTrue(remote.reading)
@@ -192,7 +192,7 @@ class Controller(ah.AppCase):
         self.assertEqual([r.state for r in remote.sent], ["waiting", "waiting"])
         self.assertIn("goes out when the picture is in", remote.sent[0].text)
         fraction, elapsed, expected = remote.progress()
-        self.assertTrue(0 <= fraction < 1 and expected == 5.5)
+        self.assertTrue(0 <= fraction < 1 and expected == 2.6)
         ah.pump(lambda: remote.picture is not None)
         first = remote.picture_time
         self.assertEqual(remote.keys_since_picture, 2)           # sent after that picture was taken

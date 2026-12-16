@@ -450,6 +450,8 @@ __attribute__((naked, noinline, unused)) static const char *fw_cursor_volt_text(
  * reaches the key task without either. */
 #define FW_KEY_RAW        (*(volatile uint32_t *)FWA(0x200000C8))
 #define FW_KEY_CODE(k)    (*(volatile uint16_t *)(FWA(0x200004C8) + 2 * (k)))
+/* The power key (PA0, high = pressed; input with pull-down, FUN_0803F3E4): GPIOA's input register. */
+#define FW_POWER_KEY      (*(volatile uint32_t *)0x40010808u & 1u)
 /* soft key k (0..3) is drawn pressed: set by the key scan only (FUN_0802E830(k), 0x0803A6BE..),
  * while that key is held down with the stock bar visible; cleared after the key's handler */
 #define FW_KEY_HILITE(k)  (*(volatile uint8_t *)(FWA(0x200027A7) + 12 * (k)))

@@ -292,7 +292,7 @@ The scope's own screen as a picture, at twice its size, and the scope's keys as 
 under the picture, Mode, CH, Hori, Trigger, Measure, Save, Back, Auto, Run / Stop and the four
 arrows beside it. On the keyboard: F1 to F4, Esc for Back, Space for Run / Stop.
 
-- One picture takes about 5.5 seconds, and the link carries nothing else meanwhile: the live plot
+- One picture takes about 2.6 seconds (5.5 with a firmware build before 30018518), and the link carries nothing else meanwhile: the live plot
   pauses, and the page says "Reading the new screen" with the old picture dimmed and marked with
   its time. It is a picture, not a live view.
 - A new picture is read when you press Refresh now, and (unless you untick "Refresh after each
@@ -793,7 +793,7 @@ update package per model), and the app talks to all of them:
   themselves.
 - The trigger is the scope's edge trigger. The hunt does not make the scope trigger on a packet;
   it picks from what the edge trigger happened to catch.
-- The scope's own screen is a still picture every 5.5 seconds at best, not a live mirror.
+- The scope's own screen is a still picture every 2.6 seconds at best, not a live mirror.
 - With a firmware from before patch build 28899978 the multimeter page cannot tell an overload
   from a reading of exactly zero, and cannot read whether the range is automatic or manual: the
   stock replies do not say (see Multimeter).

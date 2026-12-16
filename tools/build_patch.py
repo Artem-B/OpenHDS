@@ -220,7 +220,7 @@ BSS_REGION = {"c06": "RAM2", "c11": "RAM2"}
 # its first pass (theme), and the restart that is the way back (reboot). They are placed first, outside the tail, and
 # the build stops if they do not fit there (place); the link is checked for it (tail_check). What the tail then holds
 # runs only after the set-up, never in safe mode (checked in the emulator: c06_port.md).
-IN_IMAGE = {"c06": ("decode_ui", "strip_pixel", "strips", "wave_csv", "meter", "keepset", "theme", "reboot")}
+IN_IMAGE = {"c06": ("decode_ui", "strip_pixel", "strips", "wave_csv", "meter", "keepset", "theme", "reboot", "menu")}   # (menu: menu_fill, the start screen)
 STOCK_ADDRESS = r"0x(?:08|20)[0-9A-Fa-f]{6}"       # how the sources write an address of the stock image (flash, RAM)
 
 

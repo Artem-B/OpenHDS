@@ -5,10 +5,11 @@ import re
 import threading
 import time
 import unittest
+from unittest import mock
 
 import helpers
 from helpers import WAIT
-from scopelink import LinkState, SimScope, parsers
+from scopelink import Link, LinkState, SimScope, parsers, table
 from scopelink.errors import (BadArgument, ConfirmationRequired, FrameError, LinkClosed, LinkLost, NotAllowed,
                               PreconditionFailed, ReplyTimeout, UnknownCommand)
 
@@ -171,6 +172,29 @@ class Frames(helpers.LinkCase):
             link.query(":DATa:WAVe:SCReen:HEAD").result(WAIT)
         self.assertEqual(link.state, LinkState.CONNECTED)
 
+    def test_a_frame_is_read_without_gaps(self):
+        """Between two reads nobody takes the scope's packets, and the firmware gives a reply up when one is not taken in
+        time (100 ms in builds 30018518 to 30150652). With reads of 50 ms a busy PC left such gaps about 50 times in a
+        picture, and 11 of 12 pictures never came in (measured 2026-12-16; issue 10): the body of a frame is asked for
+        in long reads of everything that is still to come."""
+        link, sim = self.make(time_scale=1.0)
+        reads = []
+        transport = link._transport
+        real = transport.read
+        transport.read = lambda timeout, size=8192: reads.append((timeout, size)) or real(timeout, size)
+        self.assertEqual(len(link.query(":SNAP").result(WAIT)), 153600)
+        body = [(t, n) for t, n in reads if n not in (8192, 16384)]                  # (16384: the drain before a command)
+        self.assertTrue(body)
+        self.assertGreaterEqual(min(t for t, n in body), 3.0)                       # (a picture takes 2.6 s: one read)
+        self.assertGreaterEqual(body[0][1], 153600 - 8192)
+
+    def test_a_frame_that_stops_says_how_much_came(self):
+        link, sim = self.make()
+        sim.short_frames(1)
+        with self.assertRaises(ReplyTimeout) as caught:
+            link.query(":DATa:WAVe:SCReen:CH1").result(WAIT)
+        self.assertRegex(str(caught.exception), r"\d+ of 604 bytes arrived")
+
     def test_short_frame_times_out_and_the_link_recovers(self):
         link, sim = self.make()
         sim.short_frames(1)
@@ -179,6 +203,48 @@ class Frames(helpers.LinkCase):
         self.assertEqual(sim.received[-2:], [b":DATa:WAVe:SCReen:CH1?", b"*IDN?"])   # drain, then the probe
         self.assertEqual(link.state, LinkState.CONNECTED)
         self.assertEqual(len(link.query(":DATa:WAVe:SCReen:CH1").result(WAIT)), 600)
+
+
+class CutReports(helpers.LinkCase):
+    """A busy PC can lose the end of a report (the scope gives a packet up that nobody takes). At the connection the app
+    took a report without its build number at its word: "patched firmware, build None, patch commands off" (seen on the
+    scope 2026-12-16). It asks again."""
+
+    def connect_with_cuts(self, cuts):
+        """cuts: for each text reply in turn, how many characters arrive (None = all of it)."""
+        real, left = Link._read_text, list(cuts)
+
+        def cut(link, timeout):
+            text, n = real(link, timeout), left.pop(0) if left else None
+            link._text_cut = n is not None
+            return text if n is None else text[:n]
+        with mock.patch.object(Link, "_read_text", cut):
+            link, sim = self.make(SimScope(build=table.FLASH_CAPS_BUILD))
+        return link, sim
+
+    def test_a_report_without_its_build_is_asked_for_again(self):
+        link, sim = self.connect_with_cuts([120])
+        self.assertTrue(link.identity.patch)
+        self.assertIsNotNone(link.identity.build)
+        self.assertIsNotNone(link.identity.caps)
+
+    def test_a_cut_capability_line_is_asked_for_again(self):
+        link, sim = self.connect_with_cuts([None, 40])
+        self.assertIsNotNone(link.identity.caps)
+        self.assertEqual(sim.received.count(b":DECode? C"), 2)
+
+    def test_a_report_that_stops_inside_a_line_is_cut(self):
+        link, sim = self.make()
+        for reply, cut in ((b"# proto=DMX status=none up=1089535", True), (b"# proto=DMX status=none up=1\n", False),
+                           (b"# a\n# end\n", False)):
+            with mock.patch.object(link._transport, "read", side_effect=[reply, b"", b""]):
+                link._read_text(1.0)
+            self.assertEqual(link._text_cut, cut, reply)
+
+    def test_it_is_not_asked_for_ever(self):
+        link, sim = self.connect_with_cuts([120] * 20)
+        self.assertEqual((link.identity.build, link.identity.patch), (None, False))
+        self.assertEqual(sim.received.count(b":DECode?"), 3)
 
 
 class Reports(helpers.LinkCase):

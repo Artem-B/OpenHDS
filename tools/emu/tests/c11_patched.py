@@ -1176,7 +1176,12 @@ def sec_ram2(a):
     code = patch_ranges(a.p11)
     lo, hi = T.RAM2[2], T.SCPI_SPARE[1]
     m = mk(a.p11, boot=False, cache=False)
-    w = Watch(m, [(lo, hi), (T.RAM[2], T.RAM[3])], code)
+    # All but the multimeter's block (meter.c mm_blk), which the patch writes inside conditional blocks (itte lt .. strblt).
+    # With a write watchpoint on it, even one whose callback does nothing, the emulated CPU kept the block's IT state after
+    # the routine had returned and went wrong at the next conditional instruction (build 30154801, 2026-12-16: state 0xA8 in
+    # overlay_flush, then a bad return in meter_keys_poll). Without any watchpoint the whole sequence runs without a fault.
+    mm, mm_n = syms["mm_blk"]
+    w = Watch(m, [(lo, mm), (mm + mm_n, hi), (T.RAM[2], T.RAM[3])], code)
     m.boot(12000, cache=False)
     english(m)
     steps = []

@@ -84,7 +84,8 @@ python tools/build_patch.py --target c06 --build-id N      # -> fw/build_c06/usb
 python tools/emu/tests/c06_patched.py                      # against stock V6.1.0 and against the a05 build of the same build id
 ```
 
-**Both builds have run in the emulator only and have never been on a scope.** What differs from the other models:
+**The c06 build has run in the emulator only and has never been on a scope. The c11 build was installed on an HDS242S
+by its owner and works ([issue 10](https://github.com/FromAtotheZ/OpenHDS/issues/10)).** What differs from the other models:
 
 - c06: the patch's multimeter features are compiled out (three of the stock meter's addresses were never found), so
   the multimeter is OWON's own. No bootloader of that scope has been read: `tools/targets/c06.py` takes the slot's

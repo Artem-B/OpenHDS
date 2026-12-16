@@ -231,9 +231,10 @@ OWON's own file for that model, and it should work on all of them.
   file of your own version ready): [INSTALL.md](release/INSTALL.md#if-your-scope-shows-a-newer-version-the-forced-file).
   A build of OpenHDS on top of V4.10.0 itself exists in the sources, but it has run in an emulator only and was
   never on a scope: [docs/V4.10.0.md](docs/V4.10.0.md), for someone with such a scope and a debug probe who wants to help.
-- **Experimental, never run on a real scope:** builds for the newer board with 1 MB of flash, for the HDS320S on
-  V6.1.0 and the HDS242S on V11.0.0. They have run in an emulator only, and a failed install needs a debug probe to
-  recover, so they are for someone who has one and has backed up the scope's flash first:
+- **Experimental:** builds for the newer board with 1 MB of flash. The one for the HDS242S on V11.0.0 works on one,
+  installed by its owner ([report](https://github.com/FromAtotheZ/OpenHDS/issues/10)); the one for the
+  HDS320S on V6.1.0 has run in an emulator only. A failed install needs a debug probe to recover, so they are for
+  someone who has one and has backed up the scope's flash first:
   [INSTALL.md](release/INSTALL.md#which-scopes).
 - **Not supported:** scopes still on older firmware (HDS2102(S) V1.x or V2.0.x, HDS242/272 V3 to V6), which run an
   older program. A scope takes only files of its own first version number, so these cannot move to V8 either.

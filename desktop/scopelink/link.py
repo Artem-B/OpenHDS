@@ -53,6 +53,8 @@ from .table import (FACT_QUERY, FILE_PIECE, FILE_PIECES, FILES_BUILD, FLASH_BUIL
 from .transport import UsbTransport
 
 READ_SLICE = 0.05                        # seconds per read while waiting for a reply
+FRAME_SLICE = 4.0                        # ... for the body of a frame, whose length is known (a whole picture, 2.6 s): see _read_frame
+ASK_AGAIN = 3                            # at the connection: a report that came without its end, this often in all
 TEXT_LIMIT = 5.0                         # a multi-line reply is never read for longer than this
 LATE_QUIET = 1.0                         # after a read-back asked more than once: quiet this long, so a late
 LATE_LIMIT = 6.0                         # answer to an earlier question is dropped (the held-back ones come at once, right after)
@@ -246,6 +248,7 @@ class Link:
         self._thread = None
         self._closed = False
         self._closing = threading.Event()
+        self._text_cut = False                                       # the last text reply stopped inside a line
         self._transport_closed = False
         self._last_io = 0.0
         self._log_lock = threading.Lock()
@@ -794,23 +797,31 @@ class Link:
         spec = models.identify(fields[1], model)                     # both must name the same known model
         if spec is None:
             return Identity(idn, model or "", Firmware.UNKNOWN, None, False, False, True)
-        report = self._ask_or_probe(build_query(":DECode"))          # an unknown node is harmless on stock firmware
-        if report is None:
-            return Identity(idn, model, Firmware.STOCK, None, False, False, False, spec)
-        try:
-            parsed = parse_decode_report(report)
-        except ParseError:
+        for attempt in range(ASK_AGAIN):                             # (a busy PC can lose the end of a report, and the build
+            report = self._ask_or_probe(build_query(":DECode"))      # is its last word)   an unknown node is harmless on
+            if report is None:                                       # stock firmware
+                return Identity(idn, model, Firmware.STOCK, None, False, False, False, spec)
+            try:
+                parsed = parse_decode_report(report)
+            except ParseError:
+                parsed = None
+            if not self._text_cut:                                   # whole: it is what this firmware says, build or not
+                break
+        if parsed is None:
             return Identity(idn, model, Firmware.UNKNOWN, None, False, False, True)
         accepted = bool(self._accept_build(parsed.build))
         if parsed.safe_mode:
             return Identity(idn, model, Firmware.SAFE_MODE, parsed.build, False, accepted, False, spec)
         caps = None                                                  # what the build has, by its own words: asked once,
         if accepted and parsed.build is not None and parsed.build >= CAPS_BUILD:     # and only where it can answer
-            reply = self._ask_or_probe(build_query(":DECode", "C"))
-            try:
-                caps = parse_caps(reply) if reply is not None else None
-            except ParseError:
-                caps = None
+            for attempt in range(ASK_AGAIN):
+                reply = self._ask_or_probe(build_query(":DECode", "C"))
+                try:
+                    caps = parse_caps(reply) if reply is not None else None
+                except ParseError:
+                    caps = None
+                if reply is None or not self._text_cut:              # no answer at all, or a whole one
+                    break
         return Identity(idn, model, Firmware.PATCHED, parsed.build, accepted, False, False, spec, caps)
 
     def _ask_or_probe(self, command):
@@ -876,13 +887,13 @@ class Link:
             self._last_io = time.perf_counter()
         return dropped
 
-    def _read(self, deadline, size=8192):
-        """One read of at most READ_SLICE. Past the deadline it still looks once at what has already
+    def _read(self, deadline, size=8192, longest=READ_SLICE):
+        """One read of at most `longest` seconds. Past the deadline it still looks once at what has already
         arrived, so a stalled PC thread does not turn a reply that is waiting into a timeout."""
         if self._closing.is_set():
             raise LinkClosed("the link was closed")
         left = deadline - time.perf_counter()
-        chunk = self._transport.read(max(0.0, min(left, READ_SLICE)), size)
+        chunk = self._transport.read(max(0.0, min(left, longest)), size)
         if not chunk and left <= 0:
             raise ReplyTimeout("nothing more arrived")
         return chunk
@@ -898,6 +909,11 @@ class Link:
         return line.decode("ascii", "replace").rstrip("\r")
 
     def _read_frame(self, entry, timeout):
+        """The length, then that many bytes. The body is asked for in one long read: while a read is open the USB driver
+        takes every packet by itself, whatever this process is doing. Between two reads nobody does, and the firmware
+        gives a reply up when a packet is not taken in time (100 ms in builds 30018518 to 30150652, 500 ms after). With
+        reads of 50 ms a picture of 2.6 s had some 50 such gaps, and with a busy PC 11 of 12 pictures stopped half way
+        and ran into the timeout (measured 2026-12-16; issue 10)."""
         deadline = time.perf_counter() + timeout
         data = bytearray()
         while len(data) < 4:
@@ -908,16 +924,21 @@ class Link:
                         "/".join(map(str, entry.lengths)) if entry.lengths else f"1..{entry.max_len}")
             raise FrameError(f"frame announces {length} bytes, expected {expected}")
         while len(data) < 4 + length:
-            data += self._read(deadline, 4 + length - len(data))     # exact size: the read ends when it is full
+            try:
+                data += self._read(deadline, 4 + length - len(data), FRAME_SLICE)     # exact size: the read ends when it is full
+            except ReplyTimeout:
+                raise ReplyTimeout(f"{len(data)} of {4 + length} bytes arrived") from None
         if len(data) > 4 + length:
             raise FrameError(f"{len(data) - 4 - length} bytes more than the {length} announced")
         return bytes(data[4:])
 
     def _read_text(self, timeout):
         """A reply of several lines with no length: everything up to and with the line `# end`. A
-        report without that line (older builds) is everything until the scope is quiet for text_gap."""
+        report without that line (older builds) is everything until the scope is quiet for text_gap.
+        Every report ends with a line end, so one that stops inside a line has lost its rest: _text_cut."""
         deadline = time.perf_counter() + timeout
         data = bytearray()
+        self._text_cut = False
         while not data:
             data += self._read(deadline)
         end = time.perf_counter() + TEXT_LIMIT
@@ -940,6 +961,7 @@ class Link:
             if not chunk:
                 break
             data += chunk
+        self._text_cut = not data.endswith(b"\n")
         return data.decode("ascii", "replace").replace("\r\n", "\n").rstrip()
 
     # ---- log and events ----

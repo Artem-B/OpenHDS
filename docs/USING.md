@@ -444,6 +444,22 @@ drive. They stay through power-off and OpenHDS updates. A file is the theme edit
 when it starts and each time USB goes back to HID. A theme's name (up to 15 characters) is what the Theme row
 shows; a file without one is "Own 1" to "Own 8".
 
+## Switching on
+
+From build 30153717 on the scope shows the OpenHDS start screen first, with the build number:
+
+![The start screen](img/start_screen.png)
+
+On the HDS2202S and the models with the same board, OWON's program then aligns its converter for about five seconds,
+with a progress bar; no key does anything until that is done. After it OpenHDS is there at once, in the mode the scope
+was switched off in. Models without that step (the HDS242S on V11, for one) show the start screen for about half a
+second.
+
+Before this build OWON's own screens and menus were up for the first ten seconds, and OpenHDS took over after that.
+
+With a key held while switching on there is no start screen, and OpenHDS waits until the key is let go, ten seconds
+at most. If that key is **Back**, it stays off: that is safe mode.
+
 ## Safe mode
 
 Hold **Back** while switching the scope on and keep it down for 10 seconds. OpenHDS then stays off until the

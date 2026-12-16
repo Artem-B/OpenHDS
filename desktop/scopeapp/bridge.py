@@ -48,7 +48,7 @@ from .commandlog import BRIDGE
 HOST = "127.0.0.1"                  # the only address it ever listens on
 DEFAULT_PORT = 5025                 # the usual SCPI raw-socket port
 MAX_LINE = 256                      # characters of one line (the scope itself takes at most 35)
-LINE_WAIT = 60.0                    # seconds one line may take, link queue included (a screen picture takes 5.5)
+LINE_WAIT = 60.0                    # seconds one line may take, link queue included (a screen picture takes 2.6, on older builds 5.5)
 POLL = 0.05                         # seconds between looks at a stop while a line is on its way
 BUSY_CLIENT = b"ERR busy: one client at a time, and another one is connected\n"
 

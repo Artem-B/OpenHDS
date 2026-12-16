@@ -1535,7 +1535,7 @@ def sec_tail(a):
     english(m)
     say(f"  1. an ordinary start, 16 s: first instruction in the tail at {sn.first and sn.first[0]} ms, the state block then "
         f"{sn.first and hex(sn.first[1])}, in {sn.first and sn.first[2]}; {sn.n} instructions there in all")
-    if sn.first is None or sn.first[0] < 10000 or sn.first[1] != 0xDEC0DE09:
+    if sn.first is None or sn.first[0] < 500 or sn.first[1] != 0xDEC0DE09:      # (500 ms: decode_ui.c SAFE_MIN_MS; 10 s until step 65)
         fail("tail: an instruction in the tail ran before the patch had set itself up")
     # 2. safe mode: Back held at power-on, then 72 keys, commands, the safe-mode update: nothing of the tail at all
     m = mk(a.p6, boot=False, cache=False)

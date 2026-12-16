@@ -327,7 +327,7 @@ first (`:RUNNing STOP`, or Run/Stop). The whole transfer may take up to 2 s (`W`
 
 `:SNAP?` answers framed: the length 153,600, then the screen as 320 × 240 pixels, row by row from the top left, each
 pixel 16 bits RGB565, little-endian. In scope mode it is the picture the FPGA composes (traces and the menu layer),
-read back in about 5.5 s; in multimeter mode it is the menu layer itself in the theme's colours, about 0.6 s (since
+read back in about 2.6 s (5.5 s before build 30018518); in multimeter mode it is the menu layer itself in the theme's colours, about 0.6 s (since
 29296276; before, multimeter pictures could come back with blocks out of place). USB only. Works in safe mode too.
 
 Read the whole reply. From build 30018518 on a reply that is not read is given up after 0.1 s and the scope carries

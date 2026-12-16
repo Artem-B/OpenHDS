@@ -1,6 +1,6 @@
 """The Remote screen's controller: the scope's own screen as a picture, and its keys.
 
-The picture comes from `:SNAP?` and takes about 5.5 s, during which the link carries nothing
+The picture comes from `:SNAP?` and takes about 2.6 s (5.5 s before build 30018518), during which the link carries nothing
 else. So:
   - the live view is held (`hold`) from before the question until the picture is in (`release`);
   - while a picture is being read the one on show is the old one, and says so (`reading`,
@@ -25,7 +25,7 @@ from scopelink.errors import ScopeLinkError
 from . import keys, screenshot
 
 SNAP = ":SNAP"
-EXPECTED_SECONDS = 5.5          # one picture, measured on the scope 2026-12-01
+EXPECTED_SECONDS = 2.6          # one picture, measured on the scope 2026-12-16
 KEY_DELAY = 0.3                 # the picture follows this long after the last key
 KEPT = 50
 QUESTIONS = {

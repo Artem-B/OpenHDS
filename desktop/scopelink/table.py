@@ -644,7 +644,7 @@ _both(":MEMory", Keywords("CH1", "CH2", "DIFF", "BOTH", exact=True), reply=Reply
            "`:MEMory? F <start> <count>` reads the flash instead, in any mode: build_flash_read; "
            "`:MEMory? D <piece> <name>` a file of the scope's drive: build_file_read")
 _query(":SNAP", Reply.FRAMED, lengths=(153600,), timeout=10.0, needs=PATCH_OR_SAFE,
-       note="5.5 s measured (2026-12-01); scrambled in DMM mode on builds before the fixed per-block wait")
+       note="2.6 s measured, 0.6 s in DMM mode (2026-12-16; 5.5 s before build 30018518); scrambled in DMM mode on builds before the fixed per-block wait")
 
 TABLE = MappingProxyType({e.path: e for e in _entries})
 assert len(TABLE) == len(_entries), "duplicate path in the command table"

@@ -65,7 +65,8 @@
 #include "theme.h"
 
 #define MAGIC    0xDEC0DE09u       /* bump when S changes layout: S survives warm resets */
-/* Safe mode: Back held down within SAFE_WINDOW_MS of the start (while switching on) puts this in S.magic.
+/* Safe mode: Back held down while switching on puts this in S.magic. The window for it is open until start_over():
+ * at the latest SAFE_WINDOW_MS after the start, and as soon as nobody holds a key (step 65).
  * Until the RAM is lost at power-off, or a restart asked for over SCPI, every entry point then
  * behaves as the stock firmware; only `:DECode UPDATE` (-> MAGIC_SAFE_UPDATE until the main loop has
  * armed it, then MAGIC_SAFE_REBOOT until the restart), `:DECode REBOOT` and `:SNAP?` still work. */
@@ -73,6 +74,7 @@
 #define MAGIC_SAFE_UPDATE 0x5AFE5AFFu
 #define MAGIC_SAFE_REBOOT 0x5AFE5B00u
 #define SAFE_WINDOW_MS    10000u
+#define SAFE_MIN_MS       500u     /* ... and not before this: the matrix has been read some 25 times by then */
 #define UPDATE_DELAY_S    45u      /* `:DECode UPDATE`: seconds from arming to the restart (10..240) */
 #ifndef BUILD_ID
 #define BUILD_ID 0                 /* tools/build_patch.py: seconds since 2026-01-01, in the report */
@@ -309,6 +311,17 @@ int csv_safe(void)                                /* wave_csv.c: the stock expor
 #define FAR
 #endif
 
+/* The safe-mode window is over, the patch may set itself up. Until step 65 that was 10 s after the start, whatever the
+ * keys did, and the scope showed OWON's screens and menus until then (issue 10). The SysTick scan reads the key matrix
+ * every 20 ms from the first moment of the program (0 = not read yet, 0x3FF = nothing down), so it is known at once
+ * whether a key is held. One that is, Back or any other, keeps the window open; so does the power key, which is often
+ * still down on the first passes: Back may be pressed beside it and the window must not close on that. */
+#define SEEN_NEW ~0u                              /* S.seen_ms of a block just set up: no pass of decode_task has counted yet */
+static int start_over(void)
+{
+    return FW_MS >= SAFE_WINDOW_MS || (FW_MS >= SAFE_MIN_MS && FW_KEY_RAW == 0x3FF && !FW_POWER_KEY);
+}
+
 /* 1 = S is ready to use; 0 = safe mode, the caller must act as the stock firmware would */
 static int ensure_init(void)
 {
@@ -317,6 +330,7 @@ static int ensure_init(void)
     if (S.magic != MAGIC) {
         memset(&S, 0, sizeof S);
         S.magic = MAGIC;
+        S.seen_ms = SEEN_NEW;                     /* (a command can come before decode_task has decided the start) */
         sm_reset();                               /* (the bottom line of scope_lists.c has its bytes outside S) */
         strip_reset();                            /* (and so has strip mode) */
     }
@@ -1485,7 +1499,8 @@ static void sen_file_now(void)                    /* METER.TXT now if a change w
 void decode_task(int arg)
 {
     fw_settle_tick(arg);
-    if (FW_MS < SAFE_WINDOW_MS && FW_KEY_LATCH == KEY_BACK && !safe_mode()) {
+    /* (S.seen_ms ahead of the clock: a block from before this start, or set up by a command, and start_over not yet seen) */
+    if (FW_MS < SAFE_WINDOW_MS && FW_KEY_LATCH == KEY_BACK && !safe_mode() && (S.magic != MAGIC || FW_MS < S.seen_ms)) {
         S.magic = MAGIC_SAFE;                     /* Back is held while switching on */
         /* ... and strip drawing (strips.c) is switched off for good, not only for this start: the
          * firmware saves the byte at power-off, so a scope that strips have upset does not come
@@ -1514,7 +1529,7 @@ void decode_task(int arg)
         theme_grid_write(theme_grid());
     /* Set-up by itself once the safe-mode window is over, so the list menus work from the first
      * key after switching on (until then, and in safe mode, everything is the stock firmware's). */
-    if (S.magic != MAGIC && FW_MS >= SAFE_WINDOW_MS)
+    if (S.magic != MAGIC && start_over())
         ensure_init();
     if (S.magic != MAGIC)
         return;
@@ -1530,7 +1545,7 @@ void decode_task(int arg)
         if (dmm)
             fw_dmm_key(KEY_BACK);
     }
-    if (FW_MS < S.seen_ms) {                      /* restarted (S survives core resets): no hunt, */
+    if (FW_MS < S.seen_ms && S.seen_ms != SEEN_NEW) {   /* restarted (S survives core resets): no hunt, */
         sm_reset();                               /* (first, so that nothing is kept in a register across it: the frame stays small) */
         strip_reset();
         S.hunt = HUNT_OFF;                        /* the FIL is gone, the settings were reloaded; */
@@ -1540,7 +1555,8 @@ void decode_task(int arg)
         if (S.status == ST_HUNTING)
             S.status = ST_NONE;
     }
-    S.seen_ms = FW_MS;
+    if (FW_MS >= S.seen_ms || start_over())       /* (else the start is not decided: Back can still ask for safe mode) */
+        S.seen_ms = FW_MS;
     key_turn();                                   /* a key that waited while strips drew a frame (strips.c) */
     if (S.hunt == HUNT_UPDATE) {                  /* :DECode UPDATE, outside the SCPI handler */
         S.hunt = HUNT_REBOOT;
@@ -2605,9 +2621,48 @@ FAR static int draw_ours(void *fb)
     return y;
 }
 
+/* ---- the start screen (step 65; issue 10, the user 2026-12-15: "a custom openHDS boot overlay while it initializes") ----
+ * On the HDS2202S's board the stock display task aligns the ADC the second time it runs (FUN_0801858C -> FUN_080282B8,
+ * factory block +07B): 4.5 s in which the main loop stands still behind the FPGA's progress bar, and the screen keeps the
+ * one frame sent before it: a stock screen, with stock menus that are gone a moment later. That frame, and any other
+ * before the patch has set itself up, is this one. It needs nothing of S and writes only the frame.
+ * With a key held it is not drawn: Back (safe mode), the stock reset chord and whatever else is asked for while
+ * switching on looks as it always did; so it does in safe mode. (0: the matrix has not been read yet; the power key
+ * is no key of the matrix and is often still down.) The middle is left free for the progress bar. */
+static int start_screen_on(void)
+{
+    return FW_MS < SAFE_WINDOW_MS && !safe_mode() && (S.magic != MAGIC || FW_MS < S.seen_ms) && (FW_KEY_RAW == 0x3FF || !FW_KEY_RAW);
+}
+
+#define LOGO_SCALE 4                              /* a pixel of font 1 is a square of this */
+static __attribute__((noinline)) void start_screen(uint8_t *fb)
+{
+    static const char *const word[2] = {"Open", "HDS"};
+    static const char build[] = "build " STR(BUILD_ID), hint[] = "Hold Back while switching on: OWON's own screens";
+    int w0 = (int)fw_text_width(word[0], 1), w = w0 + (int)fw_text_width(word[1], 1), x0 = 160 - w * LOGO_SCALE / 2;
+    menu_fill(fb, 0, 0, 320, 240, 2);
+    fw_draw_text(0, 200, word[0], 1, 1, 0, fb);   /* the two words small, in the corner; each pixel then as a square */
+    fw_draw_text(w0, 200, word[1], 1, 1, 0, fb);
+    for (int y = 0; y < 24; y++)
+        for (int x = 0; x < w; x++) {
+            unsigned b = fb[(200 + y) * 160 + (x >> 1)];
+            if (((x & 1) ? b & 15u : b >> 4) == 1)
+                menu_fill(fb, x0 + x * LOGO_SCALE, 28 + y * LOGO_SCALE, LOGO_SCALE - 1, LOGO_SCALE - 1, x < w0 ? 1 : 5);
+        }
+    menu_fill(fb, 0, 200, 320, 40, 2);
+    fw_draw_text(160 - (int)fw_text_width(build, 0) / 2, 176, build, 0, 1, 0, fb);
+    fw_draw_text(160 - (int)fw_text_width(hint, 0) / 2, 218, hint, 0, 10, 0, fb);
+}
+
 /* Replaces `bl fw_flush` in the display task (FUN_0801858C); r0 = framebuffer. */
 void overlay_flush(void *fb)
 {
+    if (start_screen_on()) {
+        start_screen(fb);
+        fw_flush(fb);
+        FW_REDRAW_ALL = 1;                        /* the scope renderer repaints only what has changed: here the whole frame was painted over */
+        return;
+    }
     if (S.magic != MAGIC) {                       /* not set up, another build's block, safe mode: nothing of ours */
         fw_flush(fb);
         return;
@@ -4265,11 +4320,12 @@ int scpi_decode(const char *arg)
  * or for the long window reads up to USB_TOTAL_MAX (the watchdog, 12.8 s at least, switches the
  * scope off). The rest of the record is then still read from the
  * FIFO, a few ms, but goes nowhere: the readout session ends exactly as after a full transfer. */
-#define USB_WAIT_MS    100u
-#define USB_WAIT_SPINS 4000000u                   /* the same bound if the tick stood still: about 0.5 s */
+#define USB_WAIT_MS    500u                       /* (100 until step 66: a busy PC leaves gaps of 100 to 230 ms between two reads, and
+                                                   * the picture ended there: issue 10. A host that has gone costs this once) */
+#define USB_WAIT_SPINS 8000000u                   /* the same bound if the tick stood still: about 1 s */
 #define USB_TOTAL_MS   2000u                      /* up to 16000 bytes; longer transfers bytes / 8 ms, */
 #define USB_TOTAL_MAX  4000u                      /* at most this (65536 bytes take 0.17 s at 380 kB/s) */
-#define SNAP_TOTAL_MS  10000u                     /* `:SNAP?`: 5.5 s on the scope (the FPGA's read-back paces it), under the watchdog's 12.8 s */
+#define SNAP_TOTAL_MS  10000u                     /* `:SNAP?`: 2.6 s on the scope (the 40 waits for the FPGA's read-back are 2 s of it), under the watchdog's 12.8 s */
 
 struct usb_sink {
     uint8_t  b[64];

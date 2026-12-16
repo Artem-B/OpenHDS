@@ -506,6 +506,7 @@ static uint64_t usb_t_arm;
 static uint8_t  usb_busy;                                /* the busy flag: 2 = armed, 0 = taken */
 static int      host_quota = -1;                         /* packets the host still takes; -1 = all */
 static unsigned host_flight_ns = FLIGHT_NS;
+static unsigned host_late_every;                         /* every so many packets one is taken 300 ms late (0 = none) */
 static uint8_t  host_rx[70000];                          /* what the host received */
 static unsigned host_n, host_pkts, host_len[1100];        /* ... bytes, packets, each packet's length */
 static unsigned usb_arms, usb_overruns, usb_bad_args;    /* arms; arms over a packet in flight; wrong arguments */
@@ -517,6 +518,8 @@ static void    *usb_dev = &usb_dev_obj;                  /* the device pointer a
 static void host_poll(void)
 {
     if (!usb_armed || !host_quota || now_ns - usb_t_arm < host_flight_ns)
+        return;
+    if (host_late_every && usb_arms % host_late_every == 0 && now_ns - usb_t_arm < 300000000u)
         return;
     if (host_n + usb_pm_n <= sizeof host_rx)
         memcpy(host_rx + host_n, usb_pm, usb_pm_n);
@@ -1103,6 +1106,8 @@ static uint8_t  f_bright = 5, f_backlight = 3, f_menutime = 1, f_shutdown = 3;  
 static const uint32_t menu_ms[5] = {5000, 10000, 20000, 30000, 60000};           /* 0x080483F8 */
 static uint8_t  f_confirm;                               /* 0x200004F2: bit 0 a confirmation waits, bits 4..7 its soft key */
 static uint8_t  f_hilite[4];                             /* 0x200027A7 + 12 k: soft key k is drawn pressed (the scan sets it) */
+static int      f_key_stuck;                             /* some key of the matrix is down all the time, whatever the test's finger does */
+static uint32_t f_power_key;                             /* PA0: the power key is down */
 static uint32_t f_key_raw = 0x3FF;                       /* 0x200000C8: the key matrix as the SysTick scan last saw it */
 static const uint16_t key_code[21] = {0x3FF, 0x37B, 0x3BB, 0x3DB, 0x3EB, 0x377, 0x3B7, 0x3D7, 0x3E7, 0x2FF, 0x1FF,   /* 0x200004C8 */
                                       0x3BE, 0x3BD, 0x37E, 0x3DE, 0x3EE, 0x3ED, 0x37D, 0x3DD, 0x35E, 0x3BC};
@@ -1184,7 +1189,8 @@ static const char *f_str(int id)                         /* the English string t
 #define FW_CONFIRM          (f_confirm)
 #define fw_menu_subpage     f_menu_subpage
 #define fw_menu_page        f_menu_page_set
-#define FW_KEY_RAW          (f_key_raw)
+#define FW_KEY_RAW          (f_key_stuck ? 0x1FFu : f_key_raw)
+#define FW_POWER_KEY        (f_power_key)
 #define FW_KEY_CODE(k)      (key_code[(k) % 21])
 #define FW_KEY_HILITE(k)    (f_hilite[(k) & 3])
 #define FW_POPUP_MS         (f_popup_ms)
@@ -2974,6 +2980,7 @@ int main(int argc, char **argv)
 
     /* 1. not initialised (cold boot: random RAM; or the block of an older build). Inside the
      * safe-mode window nothing of ours happens; after it decode_task sets a fresh block up. */
+    f_key_stuck = 1;                               /* (a key held: no set-up and no start screen, step 65) */
     f_ms = 5000;
     memset(&S, 0xA5, sizeof S);
     counters_reset();
@@ -3000,6 +3007,7 @@ int main(int argc, char **argv)
         CHECK(S.magic == MAGIC && S.status == ST_NONE && S.hunt == HUNT_OFF && !S.logging && !n_draws && !n_sweeps,
               "the block of build %08X after the window: magic %08X, status %u, hunt %u", (unsigned)old_magic[i], (unsigned)S.magic, S.status, S.hunt);
         memset(&S, 0xA5, sizeof S);
+        f_key_stuck = 1;                               /* (a key held: no set-up and no start screen, step 65) */
         f_ms = 5000;
     }
     f_ms = 100000;
@@ -3620,6 +3628,7 @@ int main(int argc, char **argv)
     decode_task(2);
     CHECK(S.magic != MAGIC_SAFE, "Back held 10 s after the start must not start safe mode");
     memset(&S, 0xA5, sizeof S);
+    f_power_key = 1;                                     /* (still on the power key: the window is open, step 65) */
     f_ms = 1500;
     f_key_latch = 9;
     decode_task(2);
@@ -3690,6 +3699,151 @@ int main(int argc, char **argv)
     decode_menu_enter(0);
     CHECK(S.magic == MAGIC, "could not leave safe mode after a power cycle");
 
+    /* 10b. step 65 (issue 10): the patch sets itself up as soon as it is clear that nobody holds a key, not 10 s after the
+     * start. A key that is down (the matrix), the power key, or a matrix not read yet keeps the window open, up to the
+     * 10 s; Back down in it is safe mode as before. */
+    {
+        uint32_t ms_keep = f_ms;
+        f_key_latch = 0;
+        f_power_key = 0;
+        f_key_stuck = 0;
+        memset(&S, 0xA5, sizeof S);
+        f_ms = 480;                                      /* the first passes: too early, whatever the matrix says */
+        decode_task(2);
+        CHECK(S.magic != MAGIC && !safe_mode(), "65.1 set up at %u ms", (unsigned)f_ms);
+        f_ms = 500;
+        decode_task(2);
+        CHECK(S.magic == MAGIC && S.seen_ms == f_ms && S.hunt == HUNT_OFF, "65.1 nothing held: not set up at 500 ms (magic %08X, seen %u)", (unsigned)S.magic, (unsigned)S.seen_ms);
+        f_ms = 3000;                                     /* decided: Back is the lists' key from here on, also in the first 10 s */
+        decode_task(2);
+        f_key_latch = 8;
+        f_key_raw = key_code[8];
+        f_ms = 3030;
+        decode_task(2);
+        CHECK(S.magic == MAGIC, "65.2 a Back press at 3 s, with OpenHDS up, started safe mode");
+        f_key_latch = 0;
+        f_key_raw = 0x3FF;
+        static const struct { uint32_t raw, power; const char *what; } held[] = {
+            {0, 0, "the matrix not read yet"}, {0x1FF, 0, "a key or two held"}, {0x3FF, 1, "the power key held"}};
+        for (unsigned i = 0; i < 3; i++) {
+            memset(&S, 0xA5, sizeof S);
+            f_key_raw = held[i].raw;
+            f_power_key = held[i].power;
+            for (f_ms = 400; f_ms < 10000; f_ms += 300)
+                decode_task(2);
+            CHECK(S.magic == 0xA5A5A5A5u, "65.3 %s: set up before 10 s", held[i].what);
+            f_key_latch = 8;                             /* Back is seen only now, still inside the window */
+            f_ms = 9900;
+            decode_task(2);
+            CHECK(S.magic == MAGIC_SAFE, "65.3 %s, then Back: no safe mode", held[i].what);
+            f_key_latch = 0;
+            memset(&S, 0xA5, sizeof S);
+            f_ms = 10000;
+            decode_task(2);
+            CHECK(S.magic == MAGIC, "65.3 %s: not set up at 10 s", held[i].what);
+        }
+        f_key_raw = 0x3FF;
+        f_power_key = 0;
+        /* Back held from the start: safe mode on the first pass, long before the set-up could happen */
+        memset(&S, 0xA5, sizeof S);
+        f_key_latch = 8;
+        f_key_raw = key_code[8];
+        f_ms = 40;
+        decode_task(2);
+        f_key_latch = 0;
+        f_key_raw = 0x3FF;
+        for (f_ms = 70; f_ms < 12000; f_ms += 500)
+            decode_task(2);
+        CHECK(S.magic == MAGIC_SAFE, "65.4 Back held at the start, released later: magic %08X", (unsigned)S.magic);
+        /* a block that outlived a short power-off: Back held at this start still counts, until the start is decided */
+        memset(&S, 0, sizeof S);
+        f_ms = 700000;
+        decode_menu_enter(0);
+        decode_task(2);
+        f_power_key = 1;                                 /* still on the power key on the first passes */
+        f_ms = 60;
+        decode_task(2);
+        f_ms = 90;
+        decode_task(2);
+        CHECK(S.magic == MAGIC, "65.5 the kept block was dropped");
+        f_key_latch = 8;
+        f_ms = 2000;
+        decode_task(2);
+        CHECK(S.magic == MAGIC_SAFE, "65.5 Back held with a kept block: magic %08X", (unsigned)S.magic);
+        f_key_latch = 0;
+        f_power_key = 0;
+        memset(&S, 0, sizeof S);
+        f_ms = 700000;
+        decode_menu_enter(0);
+        decode_task(2);
+        f_ms = 520;                                      /* ... and nobody holds anything: decided on the first pass */
+        decode_task(2);
+        CHECK(S.magic == MAGIC && S.seen_ms == 520, "65.5 a kept block, no key: magic %08X, seen %u", (unsigned)S.magic, (unsigned)S.seen_ms);
+        memset(&S, 0, sizeof S);
+        f_ms = ms_keep;
+        f_power_key = 0;
+        f_key_stuck = 0;
+        decode_menu_enter(0);
+        /* 65.6 a command that sets the block up before the start is decided, and a hunt with it: the hunt stays */
+        memset(&S, 0xA5, sizeof S);
+        f_power_key = 1;
+        f_ms = 2000;
+        set("HUNT");
+        CHECK(S.magic == MAGIC && S.hunt != HUNT_OFF, "65.6 HUNT as the first command: hunt %u", S.hunt);
+        decode_task(2);
+        CHECK(S.hunt != HUNT_OFF, "65.6 the first pass after it stopped the hunt");
+        f_key_latch = 8;                                 /* Back still counts */
+        decode_task(2);
+        CHECK(S.magic == MAGIC_SAFE, "65.6 Back after an early command: magic %08X", (unsigned)S.magic);
+        f_key_latch = 0;
+        f_power_key = 0;
+        /* 65.7 the start screen: on every frame until the start is decided, with nothing of S; never with a key of the matrix
+         * held, in safe mode or after the 10 s; the frame after it is painted whole */
+        memset(&S, 0xA5, sizeof S);
+        f_ms = 40;
+        f_key_raw = 0;
+        f_redraw_all = 0;
+        counters_reset();
+        overlay_flush(fb);
+        CHECK(drawn_is("build " STR(BUILD_ID)) && n_flush == 1 && f_redraw_all == 1, "65.7 the first frame: %u texts, %u flushes, redraw %u", n_draws, n_flush, f_redraw_all);
+        for (unsigned i = 0; i < sizeof S; i++)
+            CHECK(((uint8_t *)&S)[i] == 0xA5, "65.7 the start screen wrote the state block");
+        f_key_raw = 0x3FF;
+        f_power_key = 1;
+        f_ms = 5600;                                     /* (after OWON's ADC alignment, the power key still down) */
+        counters_reset();
+        overlay_flush(fb);
+        CHECK(drawn_is("build " STR(BUILD_ID)), "65.7 not decided yet: no start screen");
+        f_power_key = 0;
+        decode_task(2);
+        counters_reset();
+        overlay_flush(fb);
+        CHECK(S.magic == MAGIC && !drawn_is("build " STR(BUILD_ID)), "65.7 the start screen after the set-up");
+        S.seen_ms = 700000;                              /* a block from before a short power-off */
+        f_ms = 300;
+        counters_reset();
+        overlay_flush(fb);
+        CHECK(drawn_is("build " STR(BUILD_ID)), "65.7 a kept block: no start screen");
+        memset(&S, 0xA5, sizeof S);
+        f_key_raw = key_code[8];
+        counters_reset();
+        overlay_flush(fb);
+        CHECK(!n_draws && n_flush == 1, "65.7 Back held: the start screen is drawn");
+        f_key_raw = 0x3FF;
+        f_ms = 10000;
+        counters_reset();
+        overlay_flush(fb);
+        CHECK(!n_draws, "65.7 at 10 s: the start screen is drawn");
+        S.magic = MAGIC_SAFE;
+        f_ms = 2000;
+        counters_reset();
+        overlay_flush(fb);
+        CHECK(!n_draws && n_flush == 1, "65.7 safe mode: the start screen is drawn");
+        memset(&S, 0, sizeof S);
+        f_ms = ms_keep;
+        decode_menu_enter(0);
+    }
+
     /* 11. screenshot wait, colour test, uptime */
     delay_total = 0;
     f_scpi_query = 1;
@@ -3711,11 +3865,26 @@ int main(int argc, char **argv)
         scpi_snap("");
         CHECK(host_n == 4 + 153600 && rx_len() == 153600 && !usb_overruns && !usb_bad_args, "11b %s: a reading host got %u bytes, length %u, %u overruns",
               dmm ? "multimeter" : "scope", host_n, rx_len(), usb_overruns);
+        /* 66.1 (issue 10): a busy PC that leaves the scope waiting now and then - every 200th packet is taken 300 ms late -
+         * still gets the whole picture; with the 100 ms of builds 30018518 to 30150652 it got the first part only */
+        usb_armed = 0;
+        host_n = host_pkts = usb_arms = usb_overruns = usb_bad_args = usb_timeouts = 0;
+        host_late_every = 200;
+        {
+            int ticks = (int)tick_runs;
+            tick_runs = 1;                               /* (the wait is counted in ms) */
+            scpi_snap("");
+            tick_runs = ticks;
+        }
+        host_late_every = 0;
+        CHECK(host_n == 4 + 153600 && !usb_overruns, "66.1 %s: a host that is late now and then got %u bytes", dmm ? "multimeter" : "scope", host_n);
         usb_armed = 0;
         host_n = host_pkts = usb_arms = usb_overruns = usb_bad_args = usb_timeouts = 0;
         host_quota = 6;                                  /* the length and five packets, then nothing more is read */
         t0 = now_ns;
+        tick_runs = 1;                                   /* (one wait of 500 ms, counted by the tick) */
         scpi_snap("");
+        tick_runs = 0;
         f_scpi_query = 0;
         host_quota = -1;
         CHECK((now_ns - t0) / 1000000u < 4000 && host_n <= 4 + 6 * 64, "11b %s: a host that stops reading held the main loop for %u ms (the watchdog: 12800), %u bytes went out",
@@ -3947,7 +4116,7 @@ int main(int argc, char **argv)
     mem_query(11);
     CHECK(host_n == 4 + 640 && !memcmp(host_rx + 4, sig[0], 640), "stopped host: it got %u bytes", host_n);
     CHECK(usb_arms == 12, "stopped host: %u packets were armed after the one it did not take", usb_arms - 12);
-    CHECK(mem_ms >= 99 && mem_ms <= 110, "stopped host: the handler took %u ms (one wait of 100 ms expected)", (unsigned)mem_ms);
+    CHECK(mem_ms >= 499 && mem_ms <= 510, "stopped host: the handler took %u ms (one wait of 500 ms expected)", (unsigned)mem_ms);
     CHECK(!usb_overruns, "stopped host: %u packets armed over the one in flight", usb_overruns);
     CHECK(readout_mode == 0 && reg_4d == 1 && n_acq_apply == 1 && n_redraws == 1,
           "stopped host: readout mode %d, 0x4D %d, window restored %u times, %u redraws", readout_mode, reg_4d, n_acq_apply, n_redraws);
@@ -3957,11 +4126,11 @@ int main(int argc, char **argv)
           "after a stopped host: %u bytes, %u overruns, %u ms", host_n, usb_overruns, (unsigned)mem_ms);
     counters_reset();                                    /* nobody reads at all: the capture is not even read out */
     mem_query(0);
-    CHECK(host_n == 0 && usb_arms == 1 && mem_ms >= 99 && mem_ms <= 105 && !n_fpga_writes,
+    CHECK(host_n == 0 && usb_arms == 1 && mem_ms >= 499 && mem_ms <= 505 && !n_fpga_writes,
           "no reader: %u packets armed, %u ms, %u FPGA writes", usb_arms, (unsigned)mem_ms, n_fpga_writes);
     tick_runs = 0;                                       /* the same without the 1 ms tick: still bounded */
     mem_query(0);
-    CHECK(usb_arms == 1 && usb_polls > 1000000 && usb_polls <= 4000100, "no reader, no tick: %u packets armed, %u looks at the flag",
+    CHECK(usb_arms == 1 && usb_polls > 1000000 && usb_polls <= 8000100, "no reader, no tick: %u packets armed, %u looks at the flag",
           usb_arms, usb_polls);
     tick_runs = 1;
     host_flight_ns = 90000000;                           /* a host that takes a packet every 90 ms: given up */
@@ -4016,7 +4185,7 @@ int main(int argc, char **argv)
     f_stopped = 1;
     counters_reset();
     mem_query(6);                                        /* the host stops here too */
-    CHECK(host_n == 4 + 320 && usb_arms == 7 && mem_ms >= 99 && mem_ms <= 115 && readout_mode == 0 && n_acq_apply == 1,
+    CHECK(host_n == 4 + 320 && usb_arms == 7 && mem_ms >= 499 && mem_ms <= 515 && readout_mode == 0 && n_acq_apply == 1,
           "BOTH, stopped host: %u bytes, %u arms, %u ms, readout mode %d", host_n, usb_arms, (unsigned)mem_ms, readout_mode);
     set("CH1");                                          /* :DECode CH1 is the decoder's source only */
     mem_query(-1);
@@ -4434,7 +4603,7 @@ int main(int argc, char **argv)
               "plain query after W: %u bytes, window (%d, %u)", host_n, (int)win_start_arg, (unsigned)win_count_arg);
         counters_reset();                                /* the host stops: one wait, the readout still closed */
         mem_query_arg("W -50 2000", 6);
-        CHECK(host_n == 4 + 320 && usb_arms == 7 && mem_ms >= 99 && mem_ms <= 115 && readout_mode == 0 && reg_4d == 1 && n_acq_apply == 1,
+        CHECK(host_n == 4 + 320 && usb_arms == 7 && mem_ms >= 499 && mem_ms <= 515 && readout_mode == 0 && reg_4d == 1 && n_acq_apply == 1,
               "W, stopped host: %u bytes, %u arms, %u ms, readout mode %d", host_n, usb_arms, (unsigned)mem_ms, readout_mode);
         host_flight_ns = 90000000;                       /* a slow host: 2 s up to 16000 bytes, then len / 8 ms, at most 4 s */
         mem_query_arg("W 0 8000", -1);
@@ -4573,6 +4742,7 @@ int main(int argc, char **argv)
         f_menu_cur = 6;
         f_menu_visible = 1;
         uint32_t ms_keep = f_ms;
+        f_key_stuck = 1;                               /* (a key held: no set-up and no start screen, step 65) */
         f_ms = 5000;                                     /* just switched on: our block is not set up yet */
         for (unsigned i = 0; i < sizeof garbage; i++) {  /* cold boot, anything in the two bytes: nothing happens */
             int same = 1;
@@ -4605,6 +4775,8 @@ int main(int argc, char **argv)
             }
         f_mode = 0;
         f_ms = ms_keep;
+        f_power_key = 0;
+        f_key_stuck = 0;
         enter_safe();                                    /* never in safe mode */
         f_set_theme = 2;
         f_set_style = 1;
@@ -5841,6 +6013,7 @@ int main(int argc, char **argv)
             uint32_t ms_keep = f_ms;
             menus_reset();
             if (kind)
+                f_key_stuck = 1;                               /* (a key held: no set-up and no start screen, step 65) */
                 f_ms = 5000;                             /* not set up: only inside the safe-mode window */
             if (kind == 0) {
                 enter_safe();
@@ -5879,6 +6052,8 @@ int main(int argc, char **argv)
             CHECK(!memcmp(before, &S, sizeof S), "kind %d: the state block changed", kind);
             CALLS("", "kind %d: a list routine was called: '%s'", kind, calls);
             f_ms = ms_keep;
+            f_power_key = 0;
+            f_key_stuck = 0;
         }
         memset(&S, 0, sizeof S);                         /* power-off, and set up again */
         f_ms = 900000;
@@ -6645,6 +6820,7 @@ int main(int argc, char **argv)
             if (kind == 0) {
                 enter_safe();
             } else {
+                f_key_stuck = 1;                               /* (a key held: no set-up and no start screen, step 65) */
                 f_ms = 5000;
                 memset(&S, 0xA5, sizeof S);
                 if (kind == 2)
@@ -6659,6 +6835,8 @@ int main(int argc, char **argv)
             decode_task(2);
             CALLS("", "kind %d: an action ran from a block that is not ours: '%s'", kind, calls);
             f_ms = ms_keep;
+            f_power_key = 0;
+            f_key_stuck = 0;
         }
         memset(&S, 0, sizeof S);
         f_ms = 900000;
@@ -7221,6 +7399,7 @@ int main(int argc, char **argv)
             uint32_t ms_keep = f_ms;
             menus_reset();
             if (kind)
+                f_key_stuck = 1;                               /* (a key held: no set-up and no start screen, step 65) */
                 f_ms = 5000;
             if (kind == 0) {
                 enter_safe();
@@ -7258,6 +7437,8 @@ int main(int argc, char **argv)
             CHECK(!memcmp(before, &S, sizeof S), "kind %d: the state block changed", kind);
             CALLS("", "kind %d: a list routine was called: '%s'", kind, calls);
             f_ms = ms_keep;
+            f_power_key = 0;
+            f_key_stuck = 0;
         }
         memset(&S, 0, sizeof S);
         f_ms = 900000;
@@ -8031,7 +8212,7 @@ int main(int argc, char **argv)
             uint32_t ms_keep = f_ms;
             menus_reset();
             if (kind)
-                f_ms = 3000;
+                f_ms = 3000, f_key_stuck = 1;                       /* (a key held: no set-up and no start screen, step 65) */
             if (kind == 0) {
                 enter_safe();
             } else {
@@ -8064,6 +8245,8 @@ int main(int argc, char **argv)
             CHECK(!memcmp(before, &S, sizeof S), "kind %d: the state block changed", kind);
             CALLS("", "kind %d: a list routine was called: '%s'", kind, calls);
             f_ms = ms_keep;
+            f_power_key = 0;
+            f_key_stuck = 0;
         }
         memset(&S, 0, sizeof S);
         f_ms = 2100000;
@@ -8537,6 +8720,7 @@ int main(int argc, char **argv)
                 enter_safe();
             } else if (kind <= 3) {
                 f_ms = 3000;
+                f_key_stuck = 1;                       /* (a key held: no set-up and no start screen, step 65) */
                 memset(&S, 0xA5, sizeof S);
                 if (kind == 3)
                     S.magic = 0xDEC0DE08u;
@@ -8559,6 +8743,8 @@ int main(int argc, char **argv)
             f_set_menus = 0;
             f_factory_menu = f_factory_keys = 0;
             f_ms = ms_keep;
+            f_power_key = 0;
+            f_key_stuck = 0;
             if (kind >= 1 && kind <= 3) {
                 memset(&S, 0, sizeof S);
                 decode_menu_enter(0);
@@ -8627,6 +8813,7 @@ int main(int argc, char **argv)
             P.mode = 2;
             P.id = 0x25;
             P.skips = 3;
+            f_key_stuck = 1;                               /* (a key held: no set-up and no start screen, step 65) */
             f_ms = 5000;
             decode_task(2);
             display_pass();
@@ -8635,6 +8822,8 @@ int main(int argc, char **argv)
             decode_task(2);
             CHECK(S.magic == MAGIC && !P.mode && !P.skips, "a new state block: message mode %u, skips %u", P.mode, P.skips);
             f_ms = ms_keep;
+            f_power_key = 0;
+            f_key_stuck = 0;
             memset(&S, 0, sizeof S);
             decode_menu_enter(0);
         }
@@ -8656,11 +8845,13 @@ int main(int argc, char **argv)
         memset(&S, 0xA5, sizeof S);
         f_key_latch = 0;
         f_mode = 0;
+        f_power_key = 1;                                 /* (held: with nothing held the window ends at 0.5 s, 65.1) */
         f_ms = 9999;
         decode_task(2);
         CHECK(S.magic == 0xA5A5A5A5u, "set up inside the safe-mode window: magic %08X", (unsigned)S.magic);
         f_ms = 10000;
         decode_task(2);
+        f_power_key = 0;
         CHECK(S.magic == MAGIC && S.status == ST_NONE && S.hunt == HUNT_OFF && !(S.menu.flags & MENU_OPEN),
               "after the window: magic %08X, status %u, hunt %u, flags %02X", (unsigned)S.magic, S.status, S.hunt, S.menu.flags);
         memset(&S, 0, sizeof S);                         /* safe mode stays safe mode */
@@ -10037,6 +10228,7 @@ int main(int argc, char **argv)
                 f_menu_visible = 0;
             }
             f_ms = why == 2 ? 5000 : f_ms;               /* (inside the safe-mode window: the block stays as it is) */
+            f_key_stuck = why == 2;        /* (... which a key that is held keeps open, step 65) */
             memset(msc_mem, 0x33, sizeof msc_mem);
             memcpy(keep, msc_mem, sizeof keep);
             for (int k = 0; k < 4; k++) {
@@ -12117,6 +12309,7 @@ static void section31(void)
     overlay_flush(fb);
     CHECK(!n_draws && n_flush == 1 && !area_changed(0) && strstr(report(), "# safe mode"), "safe mode: %u texts, %u bytes of the area written", n_draws, area_changed(0));
     memset(&S, 0xA5, sizeof S);
+    f_key_stuck = 1;                               /* (a key held: no set-up and no start screen, step 65) */
     f_ms = 5000;
     counters_reset();
     decode_task(2);
@@ -12124,6 +12317,7 @@ static void section31(void)
     CHECK(!n_draws && n_flush == 1 && !area_changed(0), "a block that is not ours: %u texts, %u bytes of the area written", n_draws, area_changed(0));
 
     f_ms = 900000;
+    f_key_stuck = 0;
     f_set_menus = 0;
     memset(&S, 0, sizeof S);
     sm_reset();
