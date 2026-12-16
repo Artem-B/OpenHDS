@@ -1058,7 +1058,7 @@ exactly as it does when the app runs from source (see "What you need").
     ../../exe_build/venv/bin/python -m pip install -r requirements.txt pyinstaller
     ../../exe_build/venv/bin/python tools/build_exe.py --tar
 
-This gives `exe_build/OpenHDS-Desktop-linux-x86_64.tar.gz` (about 70 MB), which the script unpacks again and checks.
+This gives `exe_build/OpenHDS-Desktop-linux-x86_64.tar.gz` (70 to 85 MB), which the script unpacks again and checks.
 Whoever gets it unpacks it anywhere, runs `./install.sh` in it once (the USB rule and the menu entry) and starts
 `./OpenHDS-Desktop`. It runs on systems whose C library is as new as the building PC's or newer, so build it on the
 oldest one it is for; the project's CI does on Ubuntu 22.04. If the folder may not be written to, the program keeps its
