@@ -72,6 +72,14 @@ def extents(T):
 # Values objects() cannot explain by its rules that were read in the object and found to be the table's (per target:
 # (object, function, value) -> how). Each was read by hand; a new one goes here only after the same reading.
 REVIEWED = {
+    "a07": {
+        # FW_MEAS_ITEM(ch, i) (fw_api.h: FWA(0x20001D58) + 0x30 * ch + 4 * i, a07 0x20001DB8): CH1 ends at 0x20001DE8
+        # (also CH2's start), and in meas_value GCC folds `row - M_ITEMS1` (row = 2 or 3) into base 0x20001DB8 - 2*0x30
+        # = 0x20001D58. Both values happen to equal a05 addresses moved +0x60 on a07 (FW_MEAS_ITEM and gen +0x18).
+        ("scope_lists.o", "items_counted", 0x20001DE8): "FW_MEAS_ITEM(1, 0) = 0x20001DB8 + 0x30 (= a05's gen +0x18)",
+        ("scope_lists.o", "meas_value", 0x20001D58): "FW_MEAS_ITEM's base 0x20001DB8 less 2 x 0x30 (GCC)",
+        ("scope_lists.o", "meas_value", 0x20001DE8): "FW_MEAS_ITEM(1, 0) = 0x20001DB8 + 0x30 (= a05's gen +0x18)",
+    },
     "c11": {
         # FW_MEAS_ITEM(row - M_ITEMS1, i) (fw_api.h: FWA(0x20001D58) + 0x30 * ch + 4 * i, c11 0x20001EB0): GCC folds the
         # row's offset into the base, r2 = 0x20001E50 + 0x30 * row with row = M_ITEMS1 (2) or M_ITEMS2 (3), so the
