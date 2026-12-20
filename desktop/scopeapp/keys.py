@@ -42,7 +42,7 @@ KEYS = (
     Key(17, "Trigger", "The arrows act on the trigger level. Again, or hold: the Trigger list", "menu"),
     Key(15, "Measure", "Measurement menu", "menu"),
     Key(10, "Save", "Save menu", "menu"),
-    Key(8, "Back", "One menu page up, or hide the menu", "menu"),
+    Key(8, "Back", "One menu page up, or hide the menu. With no menu or list: the cursors off", "menu"),
     Key(16, "Auto", "Autoset: the scope chooses volts per division and timebase and turns both channels on", "menu"),
     Key(18, "Run / Stop", "Run or stop the acquisition", "run"),
     Key(11, "Up", "One step up: position, timebase or level of the menu that is open", "arrow"),

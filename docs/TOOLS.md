@@ -29,7 +29,7 @@ the first lines, for its options. Run them from the project folder.
 | Tool | What it does |
 |---|---|
 | `tools/fwpatch.py make` | Makes a patch file from OWON's file and your package. It holds only your bytes |
-| `tools/fwpatch.py apply` | OWON's file + patch file -> the patched update file. `--forced VERSION` makes it a forced file (`zz` after the version) for a scope that shows a newer version of the same first number; refused for any other version |
+| `tools/fwpatch.py apply` | OWON's file + patch file -> the patched update file. An update file that is OWON's under another model name, and differs in nothing else, is taken too; the result keeps that name. `--forced VERSION` makes it a forced file (`zz` after the version) for a scope that shows a newer version of the same first number; refused for any other version |
 | `tools/fwpatch.py info` | Says what a patch file needs and makes |
 | `tools/fwpatch.py page` | Puts one or more patches into the patcher page: one HTML file to hand out. With one patch per model the page picks the right one from the OWON file the user chooses; when one OWON file has several patches (the HDS272 V8 file: HDS272, HDS272S, HDS272S way back) the page asks which to make |
 | `tools/model_package.py` | Our package for another model: the same program with that model's name and version, cut to the length of OWON's program. `model_name=` puts another name on it, `rename()` puts another name on OWON's own file |
@@ -48,7 +48,7 @@ the first lines, for its options. Run them from the project folder.
 |---|---|
 | `tools/emu_screen.py` | Boots an image, presses keys, sends commands, writes the screen as a PNG |
 | `tools/emu/` | The emulator itself: the machine, the hardware stand-ins, the picture |
-| `tools/emu/tests/` | Its tests, and step-for-step comparisons of one build against another. `stack_plot_screens.py` measures the stack's real peak, stock routines included, through the plot screens (it needs the build folders it names); `bode_screen_shots.py`, `fft_screen_shots.py`, `bode_shots.py` and `gain_shots.py` run the Bode sweep, the FFT screen and Meas's gain line on made-up circuits and write pictures |
+| `tools/emu/tests/` | Its tests, and step-for-step comparisons of one build against another. `stack_plot_screens.py` measures the stack's real peak, stock routines included, through the plot screens (it needs the build folders it names); `menu_keys.py`, `cursor_bar.py` and `list_ends.py` press the keys of the scope screen and its lists on the real program and compare the settings and pictures; `bode_screen_shots.py`, `fft_screen_shots.py`, `bode_shots.py` and `gain_shots.py` run the Bode sweep, the FFT screen and Meas's gain line on made-up circuits and write pictures |
 
 Needs the stock file, `unicorn` and `pillow`. See [tools/emu/README.md](../tools/emu/README.md).
 

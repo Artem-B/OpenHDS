@@ -69,8 +69,7 @@ def main():
     ok = lines[0].startswith("# log packets=") and lines[-1] == "# end" and len(lines) > runs and all(len(x) <= 80 for x in lines)
     for k in (10, 14, 4):                        # Save list, its first row: the Decode menu; Settings: the list
         m.key(k, settle_ms=150)
-    for _ in range(12):
-        m.key(12, settle_ms=80)
+    m.key(11, settle_ms=300)                     # up on the first row: the last one (step 71; before it twelve times down)
     m.key(14, settle_ms=300)                     # "Packet log >"
     m.wait_ms(300)
     m.screenshot().save(os.path.join(a.out, "plog_list.png"))
@@ -78,9 +77,10 @@ def main():
         m.key(11, settle_ms=80)
     m.wait_ms(300)
     m.screenshot().save(os.path.join(a.out, "plog_top.png"))
-    for _ in range(40):
-        m.key(12, settle_ms=60)
-    m.key(14, settle_ms=300)                     # "Clear log", right arrow
+    for _ in range(6):                           # back to the newest entry, where the list opened, and one more: "Clear log"
+        m.key(12, settle_ms=80)
+    m.key(12, settle_ms=200)
+    m.key(14, settle_ms=300)                     # right arrow
     m.wait_ms(300)
     m.screenshot().save(os.path.join(a.out, "plog_cleared.png"))
     cleared = m.scpi(":DECode? L")

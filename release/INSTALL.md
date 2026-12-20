@@ -32,6 +32,7 @@ own file for that model, and it should work on all of them.
 | HDS242 | HDS242_V8 (V8.8.2) | **works**: installed by a user, who reported back ([report](https://github.com/FromAtotheZ/OpenHDS/issues/13)) |
 | HDS272, HDS307S | HDS272_V8, HDS307S_V8 (V8.8.2) | should work: the same file as the HDS242S's but for the name |
 | HDS272S, **only if its About page shows V8.x** | HDS272_V8 (V8.8.2): the HDS272's file | should work: the same file as the HDS272's but for the name (see below) |
+| Hanmatek HO52, **only if its About page shows V8.x** | HDS242_V8 (V8.8.2): the HDS242's file | **works**: installed by its owner, who reported back ([report](https://github.com/FromAtotheZ/OpenHDS/discussions/18); see below) |
 
 **The HDS272S on V8.** OWON offers no V8 file for the HDS272S. Its files of every other version are the HDS272's
 with another model name and nothing else changed, so the page makes the HDS272S file from OWON's HDS272 V8 file.
@@ -43,6 +44,23 @@ When you choose that file, the page asks which scope it is for:
 
 An HDS272S whose About page shows V6.x (or older) refuses these files: it beeps three times, shows "upgrade
 error 4" and starts as before, unchanged. A scope only takes files of its own first version number.
+
+**The Hanmatek HO52** is an OWON inside (its internal name is `HDS252_1`), and Hanmatek offers no update file for it.
+From build 30469525 on the page makes its files from OWON's HDS242 V8 file. When you choose that file, the page asks
+which scope it is for:
+- the HDS242 with OpenHDS;
+- the HO52 with OpenHDS;
+- the HO52 with OWON's own firmware V8.8.2 and no OpenHDS.
+
+If your HO52's About page shows an older version than V8.8.2 (the one in the report came with V8.6.4), install the
+third one first, and then OpenHDS. The third one is also your way back. Nobody has tried an HO52S yet.
+
+**Another scope sold under another brand's name.** Other companies sell these scopes by names of their own, and a scope
+only takes a file with its own name in it. Choose the update file your seller gives you. From build 30469525 on the
+page compares it with OWON's files: if nothing but the model name differs, the page makes the OpenHDS file, says whose
+file yours is, and keeps your scope's name in it. If anything else differs, it makes nothing and shows the file's size
+and SHA-256. Put that in a [report](https://github.com/FromAtotheZ/OpenHDS/issues/new/choose) then. The PC app only
+talks to the models in the table above, so a report helps there too.
 
 **Experimental: the newer board (HDS320S on V6.1.0, HDS242S on V11.0.0).** Newer scopes have another board inside
 (1 MB of flash) and another program. OpenHDS is built for two of these programs. The one for V11.0.0 has been
@@ -153,7 +171,8 @@ refuses the patched file as too old. Step 2 has an option for that: the forced f
    ![The patcher page after choosing OWON's HDS2202S file](../docs/img/patcher_2_done.png)
 
 For OWON's HDS272 V8 file the page asks first which scope it is for: the HDS272, the HDS272S with OpenHDS, or the
-HDS272S with OWON's own firmware (the way back). Pick yours; the Save button comes after that.
+HDS272S with OWON's own firmware (the way back). Pick yours; the Save button comes after that. For the HDS242 V8 file
+it asks the same about the HDS242 and the Hanmatek HO52.
 
 ![The patcher page asks which scope OWON's HDS272 V8 file is for](../docs/img/patcher_3_choice.png)
 

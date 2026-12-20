@@ -7,6 +7,8 @@
 #include "ram2.h"
 #include "sensor.h"
 
+RAM2 uint8_t sm_cur;                              /* scope_lists.c quick_key's: here, where the area has its last bytes to spare */
+
 #ifdef FW_TARGET_C06
 /* c06 (OWON's V6.1.0): the pad edits the sensors' settings, and that program has no meter of ours (the end of meter.c
  * says why): no pad. What scope_lists.c and decode_ui.c ask of it: never open, every key not its own, nothing drawn. */

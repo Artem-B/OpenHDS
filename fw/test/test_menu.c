@@ -33,6 +33,9 @@ static uint8_t mem[64 + FB_BYTES + 64];
 #define FW_FB (mem + 64)                          /* the framebuffer: strip pointers are FW_FB + 1, 3 .. 25 (fw/strip.h) */
 static uint32_t f_hash;
 #define STRIP_HASH (f_hash)
+static uint32_t f_slot = 100, f_first;           /* the stock key pacing: 100 and 0 after a release, 0 and 1 in a press' first step, over 5 and 1 in the steps of a held arrow */
+#define FW_KEY_SLOT (f_slot)
+#define FW_KEY_FIRST (f_first)
 
 #include "../menu.c"
 
@@ -94,12 +97,22 @@ int main(void)
     menu_state_t st = {MENU_OPEN, 0, 0};
 
     /* keys */
-    CHECK(menu_key(&st, &def, KEY_UP) == 1 && st.sel == 0 && st.top == 0, "up at the top: sel %u top %u", st.sel, st.top);
+    f_slot = 6;                                   /* held down: an arrow stops at the end of the list */
+    f_first = 1;
+    CHECK(menu_key(&st, &def, KEY_UP) == 1 && st.sel == 0 && st.top == 0, "up held at the top: sel %u top %u", st.sel, st.top);
+    f_slot = 0;                                   /* pressed: on to the other end (step 71; discussion 14) */
+    CHECK(menu_key(&st, &def, KEY_UP) == 1 && st.sel == 11 && st.top == 4, "up at the top: sel %u top %u", st.sel, st.top);
+    f_slot = 6;
+    CHECK(menu_key(&st, &def, KEY_DOWN) == 1 && st.sel == 11 && st.top == 4, "down held at the bottom: sel %u top %u", st.sel, st.top);
+    f_slot = 0;
+    CHECK(menu_key(&st, &def, KEY_DOWN) == 1 && st.sel == 0 && st.top == 0, "down at the bottom: sel %u top %u", st.sel, st.top);
     for (int i = 0; i < 9; i++)
         menu_key(&st, &def, KEY_DOWN);
     CHECK(st.sel == 9 && st.top == 2, "after 9 down: sel %u top %u", st.sel, st.top);
+    f_slot = 6;
     for (int i = 0; i < 9; i++)
         menu_key(&st, &def, KEY_DOWN);
+    f_slot = 0;
     CHECK(st.sel == 11 && st.top == 4, "at the bottom: sel %u top %u", st.sel, st.top);
     for (int i = 0; i < 8; i++)
         menu_key(&st, &def, KEY_UP);
@@ -170,7 +183,12 @@ int main(void)
     /* a short menu: no scrolling, nothing below the last row */
     static const menu_def_t small = {"S", 3, t_label, t_value, t_change};
     st = (menu_state_t){MENU_OPEN, 2, 0};
+    f_slot = 6;                                   /* (held: it stays) */
     CHECK(menu_key(&st, &small, KEY_DOWN) == 1 && st.sel == 2 && st.top == 0, "short menu: sel %u top %u", st.sel, st.top);
+    f_slot = 100;                                 /* a key over USB that is not the one the scan holds: the release's count, no first step */
+    f_first = 0;
+    CHECK(menu_key(&st, &small, KEY_DOWN) == 1 && st.sel == 0 && st.top == 0, "short menu, round: sel %u top %u", st.sel, st.top);
+    CHECK(menu_key(&st, &small, KEY_UP) == 1 && st.sel == 2 && st.top == 0, "short menu, back round: sel %u top %u", st.sel, st.top);
     n_draws = 0;
     menu_draw(&st, &small, fb);
     CHECK(find("row 2") && !find("row 3"), "short menu drew a row it does not have");

@@ -1379,16 +1379,8 @@ static void mm_key(int key)                       /* an arrow, Back or Save */
         }
     } else if (key == KEY_BACK) {                 /* the open list, as menu_key of fw/menu.c moves through one */
         MM.menu.flags = 0;
-    } else if (key == KEY_UP) {
-        if (MM.menu.sel)
-            MM.menu.sel--;
-        if (MM.menu.sel < MM.menu.top)
-            MM.menu.top = MM.menu.sel;
-    } else if (key == KEY_DOWN) {
-        if (MM.menu.sel + 1u < mm_menu()->nrows)
-            MM.menu.sel++;
-        if (MM.menu.sel >= MM.menu.top + MENU_VISIBLE_ROWS)
-            MM.menu.top = (uint8_t)(MM.menu.sel - (MENU_VISIBLE_ROWS - 1));
+    } else if (key <= KEY_DOWN) {                 /* (up or down: Save and Back are dealt with) */
+        menu_move(&MM.menu, mm_menu()->nrows, key);
     } else {
         mm_row_change(MM.menu.sel, key == KEY_RIGHT ? 1 : -1);
     }

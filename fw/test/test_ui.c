@@ -2094,6 +2094,13 @@ static int y_of(const char *prefix)                      /* where the text of th
             return drawn_y[k];
     return -1;
 }
+static int x_of(const char *prefix)
+{
+    for (unsigned k = 0; k < 48 && k < n_draws; k++)
+        if (!strncmp(drawn[k], prefix, strlen(prefix)))
+            return drawn_x[k];
+    return -1;
+}
 
 /* One frame of the display task. Returns the number of text lines drawn (texts at the same y are
  * one line); ys[] = their y, from the top of the screen down; *p0 / *p1 = first and last screen row
@@ -5665,9 +5672,10 @@ int main(int argc, char **argv)
         for (int k = 1; k <= 4; k++)
             menu_pass(k, 30);
         CHECK(n_keys == 0 && !n_soft_wake && f_menu_visible == 0 && !n_bar_frames, "list closed: soft keys woke the stock bar (%u calls, %u wakes)", n_keys, n_soft_wake);
-        /* step 62 (issues 8 and 9; the keys as the user chose them 2026-12-14): with no list open F1 gives the arrows to
-         * the time base, F2 steps the cursor type (off, CH1 voltage, CH2 voltage, time), F3 says which cursor the arrows
-         * move (A, B, A+B) and F4 steps the trigger sweep (step 67; first it was Single and back). OWON's own focus byte and cursor state are set, so the
+        /* step 62 (issues 8 and 9; the keys as the user chose them 2026-12-14): with no list open F1 steps the cursor type
+         * (off, CH1 voltage, CH2 voltage, time) and F2 gives the arrows to the time base (step 71, issue 8: first it was
+         * the other way round, so that the type's key changed places when the cursors went off), and F4 steps the trigger
+         * sweep (step 67; first it was Single and back). OWON's own focus byte and cursor state are set, so the
          * arrows then do what they do after the stock keys; the four names go on the bottom edge line for 3 s. */
         {
             ch_on[0] = ch_on[1] = 1;
@@ -5677,21 +5685,22 @@ int main(int argc, char **argv)
             f_focus = 1;
             f_sel_ch = 1;
             n_keys = 0;
-            menu_pass(1, 30);
-            CHECK(f_focus == 3 && f_sel_ch == 1 && n_keys == 0 && !n_soft_wake && f_menu_visible == 0, "62.1 F1: focus %u, channel %u, %u stock calls", f_focus, f_sel_ch, n_keys);
-            CHECK(drawn_is("Time") && drawn_is("Cur. off") && drawn_is("-") && any_drawn("Trg ") && y_of("Time") == 206, "62.1 F1: the four names are not on the line (y %d)",
+            menu_pass(2, 30);
+            CHECK(f_focus == 3 && f_sel_ch == 1 && n_keys == 0 && !n_soft_wake && f_menu_visible == 0, "62.1 F2: focus %u, channel %u, %u stock calls", f_focus, f_sel_ch, n_keys);
+            CHECK(f_cur_type == 3 && drawn_is("Time") && drawn_is("Cur. off") && drawn_is("-") && any_drawn("Trg ") && y_of("Time") == 206, "62.1 F2: the four names are not on the line (y %d)",
                   y_of("Time"));
+            CHECK(x_of("Cur. off") == 8 && x_of("Time") == 86, "71.1 the names stand above their keys: Cur. off at %d, Time at %d", x_of("Cur. off"), x_of("Time"));
             n_keys = 0;
             menu_pass(11, 30);                           /* and the arrows are OWON's, as before */
-            CHECK(n_keys == 1 && last_key == 11, "62.1 an arrow after F1: %u stock calls", n_keys);
+            CHECK(n_keys == 1 && last_key == 11, "62.1 an arrow after F2: %u stock calls", n_keys);
             menu_pass(3, 30);                            /* which cursor, with none on: nothing */
             CHECK(f_focus == 3 && f_cur_sel == 0 && drawn_is("-"), "62.2 F3 with the cursors off: focus %u, cursor %u", f_focus, f_cur_sel);
             /* step 64 (issue 8, the answer to step 62; mockup A): with cursors on the line holds the cursor bar - the type
              * and the readings A, B and their difference, each above its key - and it stays. F1 then steps the type,
              * F2 / F3 / F4 give the arrows to cursor A / B / both. */
-            menu_pass(2, 30);                            /* cursors off: F2 switches them on: CH1 voltage, and the arrows are the cursors' */
+            menu_pass(1, 30);                            /* cursors off: F1 switches them on: CH1 voltage, and the arrows are the cursors' */
             CHECK(f_cur_type == 0 && f_cur_mode == 0 && f_focus == 2 && drawn_is("Cur CH1") && any_drawn("A:") && any_drawn("B:") && any_drawn("d:") &&
-                  !any_drawn("Trg ") && y_of("Cur CH1") == 206, "64.1 F2: type %u mode %u focus %u, bar at %d", f_cur_type, f_cur_mode, f_focus, y_of("Cur CH1"));
+                  !any_drawn("Trg ") && y_of("Cur CH1") == 206, "64.1 F1: type %u mode %u focus %u, bar at %d", f_cur_type, f_cur_mode, f_focus, y_of("Cur CH1"));
             menu_pass(1, 30);                            /* the bar is up: F1 is the type */
             CHECK(f_cur_type == 1 && f_focus == 2 && drawn_is("Cur CH2"), "64.2 F1: type %u focus %u", f_cur_type, f_focus);
             menu_pass(1, 30);
@@ -5713,9 +5722,49 @@ int main(int argc, char **argv)
             wait_ms(3300);
             CHECK(!any_drawn("Time") && !any_drawn("Cur"), "64.5 3.3 s later the names are still on the line");
             ch_on[0] = 0;                                /* a voltage cursor only for a channel that is on */
-            menu_pass(2, 30);
-            CHECK(f_cur_type == 1, "62.6 F2 with CH1 off: type %u", f_cur_type);
+            menu_pass(1, 30);
+            CHECK(f_cur_type == 1, "62.6 F1 with CH1 off: type %u", f_cur_type);
             ch_on[0] = 1;
+            /* step 71 (issue 8): Back with cursors on and no list switches them off, whatever type they have, and F1 brings
+             * that type back; after F1 itself has stepped them off it starts with CH1 again. The first Back is not the
+             * stock firmware's, the next one is. */
+            for (unsigned t = 0; t < 3; t++) {
+                f_cur_type = (uint8_t)t;
+                f_cur_mode = t == 2;
+                f_focus = 2;
+                n_keys = 0;
+                menu_pass(8, 30);
+                CHECK(f_cur_type == 3 && f_cur_mode == 2 && f_focus == 3 && n_keys == 0 && drawn_is("Cur. off") && !any_drawn("A:"),
+                      "71.2 Back at type %u: type %u mode %u focus %u, %u stock calls", t, f_cur_type, f_cur_mode, f_focus, n_keys);
+                menu_pass(8, 30);
+                CHECK(f_cur_type == 3 && n_keys == 1 && last_key == 8, "71.2 the next Back is the firmware's: type %u, %u calls", f_cur_type, n_keys);
+                menu_pass(2, 30);                        /* (another quick key in between takes nothing away) */
+                menu_pass(1, 30);
+                CHECK(f_cur_type == t && f_cur_mode == (t == 2) && f_focus == 2, "71.3 F1 after Back at type %u: type %u mode %u focus %u", t, f_cur_type, f_cur_mode, f_focus);
+            }
+            menu_pass(1, 30);                            /* from time to off by F1 */
+            CHECK(f_cur_type == 3, "71.4 F1 at time: type %u", f_cur_type);
+            menu_pass(1, 30);
+            CHECK(f_cur_type == 0, "71.4 F1 after F1 switched them off: type %u", f_cur_type);
+            menu_pass(8, 30);                            /* CH1's cursors, and CH1 is switched off meanwhile: the next type that can be */
+            ch_on[0] = 0;
+            menu_pass(1, 30);
+            CHECK(f_cur_type == 1, "71.5 F1 after Back, its channel off since: type %u", f_cur_type);
+            ch_on[0] = 1;
+            /* ... not while a list is open (Back closes it, the cursors stay) */
+            menu_pass(17, 30);
+            CHECK(sm_shown(&S.menu) == SM_TRIGGER, "71.6 the list is not open: %d", sm_shown(&S.menu));
+            menu_pass(8, 30);
+            CHECK(!sm_shown(&S.menu) && f_cur_type == 1, "71.6 Back with a list open: list %d, type %u", sm_shown(&S.menu), f_cur_type);
+            f_set_menus = 1;                             /* Menus = Stock: Back is OWON's */
+            n_keys = 0;
+            menu_pass(8, 30);
+            CHECK(f_cur_type == 1 && n_keys == 1, "71.7 Menus = Stock: Back, type %u, %u stock calls", f_cur_type, n_keys);
+            f_set_menus = 0;
+            menu_pass(8, 30);
+            menu_pass(1, 30);
+            menu_pass(1, 30);
+            menu_pass(1, 30);                            /* (CH2, time, off: nothing remembered) */
             f_cur_type = 3;
             f_cur_mode = 2;
             /* step 67 (issue 8): F4 steps the sweep as the Trigger list's Sweep row does: Auto, Normal, Single (the stock
@@ -5733,8 +5782,8 @@ int main(int argc, char **argv)
             f_stopped = 0;
             f_set_menus = 1;                             /* Menus = Stock: the soft keys are OWON's */
             f_focus = 0;
-            menu_pass(1, 30);
-            CHECK(f_focus == 0 && !any_drawn("Time"), "62.8 Menus = Stock: F1 chose (focus %u)", f_focus);
+            menu_pass(2, 30);
+            CHECK(f_focus == 0 && !any_drawn("Time"), "62.8 Menus = Stock: F2 chose (focus %u)", f_focus);
             f_set_menus = 0;
             f_cur_sel = 0;
             msg_off();
@@ -7283,6 +7332,8 @@ int main(int argc, char **argv)
                 menu_pass(k, 30);
             CHECK(n_keys == 0 && !n_soft_wake && f_menu_visible == 0 && !n_bar_frames, "key %d list closed: soft keys woke the stock bar (%u calls, %u wakes)", key,
                   n_keys, n_soft_wake);
+            f_cur_type = 3;                              /* (F1 has switched the cursors on: Back would switch them off, step 71) */
+            f_cur_mode = 2;
             menu_pass(8, 30);
             CHECK(n_keys == 1 && last_key == 8, "key %d list closed: Back is the firmware's (%u calls)", key, n_keys);
             for (int k = 11; k <= 14; k++) {             /* and the arrows adjust directly, as stock */
@@ -8502,18 +8553,19 @@ int main(int argc, char **argv)
             decode_task(2);
             sys_pass(30);
             CHECK(P.mode == 1 && drawn_is("Sucess"), "before key %d: no message", enders[i]);
-            f_cur_type = 3;                              /* (cursors off again: F2 switched them on, and then the keys are the cursor bar's) */
+            f_cur_type = 3;                              /* (cursors off again: F1 switched them on, and then the keys are the cursor bar's) */
             f_cur_mode = 2;
             tap(enders[i]);
-            /* (F1, F3, F4 put their own four names on the line in its place, step 62; F2 switches the cursors on, and
+            /* (F2, F3, F4 put their own four names on the line in its place, step 62; F1 switches the cursors on, and
              * the line then has the cursor bar, step 64) */
-            CHECK((enders[i] == 2 ? !P.mode && f_cur_type == 0 && any_drawn("Cur CH1") : enders[i] <= 4 ? P.mode && P.id == POP_QUICK_ID : !P.mode) &&
+            CHECK((enders[i] == 1 ? !P.mode && f_cur_type == 0 && any_drawn("Cur CH1") : enders[i] <= 4 ? P.mode && P.id == POP_QUICK_ID : !P.mode) &&
                   !any_drawn("Sucess") && !f_popup_on, "key %d: the message is still there",
                   enders[i]);
             msg_off();
         }
         f_cur_type = 3;
         f_cur_mode = 2;
+        f_focus = 2;                                     /* (the arrows on nothing that a message below is about) */
         f_stopped = 0;
         msg_off();
 
@@ -9162,8 +9214,11 @@ int main(int argc, char **argv)
         CHECK(MM.menu.sel == 2, "two more: row %u", MM.menu.sel);
         tap(11);
         tap(11);
-        tap(11);
         CHECK(MM.menu.sel == 0 && MM.n == 3, "up: row %u", MM.menu.sel);
+        tap(11);                                         /* from the first row to the last, and back (step 71) */
+        CHECK(MM.menu.sel == MR_ROWS - 1 && MM.menu.top == MR_ROWS - MENU_VISIBLE_ROWS && MM.n == 3, "71.9 up at the first row: row %u, first %u", MM.menu.sel, MM.menu.top);
+        tap(12);
+        CHECK(MM.menu.sel == 0 && MM.menu.top == 0 && MM.n == 3, "71.9 down at the last row: row %u, first %u", MM.menu.sel, MM.menu.top);
         tap(14);                                         /* right on Reset statistics */
         CHECK(MM.n == 0 && (MM.menu.flags & MENU_OPEN), "Reset statistics: n %u", (unsigned)MM.n);
         feed("5.300", " V", 300);                        /* (a reset is no new function: the next reading counts) */
@@ -9190,10 +9245,14 @@ int main(int argc, char **argv)
         phys_key = 0;
         wait_ms(90);
         CHECK(MM.menu.sel >= 5, "down held: row %u", MM.menu.sel);
-        while (MM.menu.sel < MR_ROWS - 1)
+        while (MM.menu.sel > MR_ROWS - 4)
+            tap(11);
+        while (MM.menu.sel < MR_ROWS - 4)
             tap(12);
-        tap(12);                                         /* the last row is the end; the window of eight rows has followed */
-        tap(12);
+        phys_key = 12;                                   /* held: the last row is the end; the window of eight rows has followed */
+        wait_ms(3000);
+        phys_key = 0;
+        wait_ms(90);
         CHECK(MM.menu.sel == MR_ROWS - 1 && MM.menu.top == MR_ROWS - MENU_VISIBLE_ROWS && (MM.menu.flags & MENU_OPEN) && meter_listed() && text_anywhere("Save key") &&
               !text_anywhere("Reset statistics"), "down at the last row: row %u, first %u", MM.menu.sel, MM.menu.top);
         tap(11);
@@ -9204,7 +9263,6 @@ int main(int argc, char **argv)
               !text_anywhere("Save key"), "seven rows up: row %u, first %u, list %s", MM.menu.sel, MM.menu.top, MM.menu.flags & MENU_OPEN ? "open" : "closed");
         while (MM.menu.sel)
             tap(11);
-        tap(11);
         sys_pass(30);
         CHECK(MM.menu.sel == 0 && MM.menu.top == 0 && text_anywhere("Reset statistics") && !text_anywhere("Save key"), "up to the first row: first %u", MM.menu.top);
         while (MM.menu.sel < 6)
@@ -13103,8 +13161,13 @@ static void section34(void)
     n = S.menu.sel;
     set("RUN");                                          /* not at its end: the list stays where it is */
     CHECK(S.menu.sel == n && L.total == 2, "new packets moved a list that was scrolled up: sel %u", S.menu.sel);
-    for (unsigned k = 0; k < 130; k++)
+    press(11);                                           /* (and there the ends are joined, step 71) */
+    CHECK(S.menu.sel == n - 1, "up once: sel %u", S.menu.sel);
+    for (unsigned k = 0; k < 130 && S.menu.sel < 128; k++)
         press(12);
+    press(12);
+    CHECK(S.menu.sel == 0 && S.menu.top == 0, "71.10 down at the log's end: sel %u, top %u", S.menu.sel, S.menu.top);
+    press(11);
     CHECK(S.menu.sel == 128 && !strcmp(plog_label(128), "Clear log"), "down to the end: sel %u", S.menu.sel);
     press(11);
     set("RUN");                                          /* at its end: it follows the newest */
@@ -18660,9 +18723,29 @@ static void section58(void)
     CHECK(any_drawn("M 10.00kHz 0.0dB 0.0deg  Up:zoom"), "58.4c the marker's line names the zoom");
     menu_pass(11, 30);
     CHECK(S.hunt && b->on && b->n == 51 && b->ppd == 50 && fabsf(b->fa - 3162.3f) < 1.0f, "58.4c up: the zoomed sweep, %u points from %f", b->n, b->fa);
+    /* 71.8 (discussion 6: "a progress bar would also be very useful"): while a sweep runs, a bar between the line and the
+     * soft keys, as long as the points taken; gone when it has ended */
+    for (unsigned c = 0; c <= 51; c += 17) {
+        unsigned got = 0, rest = 0, cur0 = b->cur;
+        b->cur = (uint8_t)c;
+        display_pass();
+        for (int x = 0; x < 320; x++) {
+            got += fb_pixel(fb, x, 203) == 5;
+            rest += fb_pixel(fb, x, 203) == 10;
+        }
+        CHECK(got == 262u * c / 51u && got + rest == 262u, "71.8 the sweep's bar at %u of 51: %u pixels, %u to go", c, got, rest);
+        b->cur = (uint8_t)cur0;
+    }
     menu_pass(1, 30);                                    /* Stop */
     menu_pass(0, 200);
     b->cur = b->n;                                       /* (as if it had run to its end) */
+    display_pass();
+    {
+        unsigned left = 0;
+        for (int x = 0; x < 320; x++)
+            left += fb_pixel(fb, x, 203) != 2;
+        CHECK(!left, "71.8 the sweep has ended, %u pixels of its bar are there", left);
+    }
     CHECK(ana_bode_zoomed(b), "58.4c a zoomed sweep is shown");
     menu_pass(12, 30);
     CHECK(S.hunt && b->n == 21 && b->fa == 0.0f, "58.4c down: Start .. Stop again, %u points", b->n);

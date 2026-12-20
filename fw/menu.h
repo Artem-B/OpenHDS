@@ -40,6 +40,9 @@ typedef struct {
 /* 1 if the key was used (only while open: up / down move the selection, right / left change the
  * selected row's value forward / backward, back closes) */
 int  menu_key(menu_state_t *st, const menu_def_t *def, int key);
+/* KEY_UP or KEY_DOWN in a list of nrows (1 or more) rows, the window after it. At an end a press goes on to the other
+ * end (step 71); an arrow that is held down stops there, so that it does not run round and round. */
+void menu_move(menu_state_t *st, unsigned nrows, int key);
 void menu_draw(const menu_state_t *st, const menu_def_t *def, uint8_t *fb);
 /* A notice in place of the title line of an open menu: a banner in the marker colour with the text
  * in the background colour (call it after menu_draw). The text has the whole inner width. */

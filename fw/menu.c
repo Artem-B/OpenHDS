@@ -212,18 +212,37 @@ void menu_note(const menu_state_t *st, const char *text, uint8_t *fb)
     fw_draw_text(x0 + PAD, Y_TITLE, text, FONT, C_BACK, 0, fb);
 }
 
+void menu_move(menu_state_t *st, unsigned nrows, int key)
+{
+    /* the steps an arrow makes while it is held down: its first step is made, and the slot count has gone on since
+     * (arrow_step, scope_lists.c; a release sets the count to 100 and takes the first step back) */
+    unsigned sel = st->sel, held = FW_KEY_FIRST && FW_KEY_SLOT;
+    if (key == KEY_UP) {
+        if (sel)
+            sel--;
+        else if (!held)
+            sel = nrows - 1u;
+    } else {
+        if (sel + 1u < nrows)
+            sel++;
+        else if (!held)
+            sel = 0;
+    }
+    st->sel = (uint8_t)sel;
+    if (sel < st->top)                            /* keep the selection in the window */
+        st->top = (uint8_t)sel;
+    if (sel >= (unsigned)st->top + MENU_VISIBLE_ROWS)
+        st->top = (uint8_t)(sel - (MENU_VISIBLE_ROWS - 1));
+}
+
 int menu_key(menu_state_t *st, const menu_def_t *def, int key)
 {
     if (!(st->flags & MENU_OPEN))
         return 0;
     switch (key) {
     case KEY_UP:
-        if (st->sel)
-            st->sel--;
-        break;
     case KEY_DOWN:
-        if (st->sel + 1u < def->nrows)
-            st->sel++;
+        menu_move(st, def->nrows, key);
         break;
     case KEY_RIGHT:                               /* next value */
         def->change(st->sel, 1);
@@ -237,9 +256,5 @@ int menu_key(menu_state_t *st, const menu_def_t *def, int key)
     default:
         return 0;
     }
-    if (st->sel < st->top)                        /* keep the selection in the window */
-        st->top = st->sel;
-    if (st->sel >= st->top + MENU_VISIBLE_ROWS)
-        st->top = (uint8_t)(st->sel - (MENU_VISIBLE_ROWS - 1));
     return 1;
 }

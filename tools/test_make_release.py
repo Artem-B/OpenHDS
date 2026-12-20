@@ -81,12 +81,36 @@ def t_hds272s_from_the_hds272_file():
             assert r.returncode == 0, f"{choice}: {r.stdout}"
             got = open(os.path.join(d, "out.upp"), "rb").read()
             assert got == want, f"choice {choice!r}: not the expected file"
-        other = owon_file("HDS242_1", "V8.")
+        other = owon_file("HDS242S_1", "V8.")
         if other:
             r = subprocess.run([NODE, os.path.join(TOOLS, "patcher_node.js"), page, other, "-", os.path.join(d, "o2.upp")],
                                capture_output=True, text=True)
             assert r.returncode == 0, f"a file with one patch needs no choice: {r.stdout}"
     return f"HDS272S package and way back from OWON's HDS272 {version} file; page asks and makes all three"
+
+
+def t_ho52_from_the_hds242_file():
+    """Hanmatek sells the HDS252_1 as the HO52 and offers no update file. A user made OWON's V8.8.2 and our package for it
+    out of the HDS242 V8 file by changing the model name, and both run (Discussions 18): the release makes the same two."""
+    src = owon_file("HDS242_1", "V8.")
+    if not (os.path.isfile(BUILD) and src and NODE):
+        return "skipped: no build package, no OWON HDS242 V8 file or no Node here"
+    build, stock = open(BUILD, "rb").read(), open(src, "rb").read()
+    n = re.search(rb"build=(\d+)", mp.decode(build)).group(1).decode()
+    back = mp.rename(stock, "HDS252_1")
+    if mp.text(mp.decode(stock)[4:0x14]) == "V8.8.2":        # the file that user installed, by the SHA-256 in the report
+        assert hashlib.sha256(back).hexdigest() == "f7cb59ec0f9f2dbf9f71addca9765818dda7c08c39e6eb77f59a1f0551c1246d"
+    with tempfile.TemporaryDirectory() as d:
+        assert mr.main([BUILD, OWON, d]) == 0
+        page, o = os.path.join(d, f"OpenHDS_patcher_build{n}.html"), os.path.join(d, "out.upp")
+        for choice, want in ((f"build {n} for the HDS242 (", mp.make(build, stock)),
+                             (f"build {n} for the HO52 (", mp.make(build, stock, model_name="HDS252_1")), ("OWON's own", back)):
+            r = subprocess.run([NODE, os.path.join(TOOLS, "patcher_node.js"), page, src, "-", o, choice], capture_output=True, text=True)
+            assert r.returncode == 0 and open(o, "rb").read() == want, f"choice {choice!r}: {r.stdout}"
+        table = open(os.path.join(d, "models.md"), encoding="utf-8").read()
+        row = next((l for l in table.splitlines() if l.startswith("| HO52 (V8 only) | HDS242_V8 ")), "")
+        assert "`HDS252_1`" in row and "works: installed by a user" in row and "/discussions/18" in row, table
+    return "the HO52's package and OWON's firmware for it, from the HDS242 file; the second is the file that was installed"
 
 
 def t_file_names_say_the_model_and_owons_file():
@@ -101,7 +125,9 @@ def t_file_names_say_the_model_and_owons_file():
             for m, v in (("HDS2202S", 2), ("HDS3202S", 2), ("HDS2202", 2), ("HDS2102S", 4), ("HDS2102", 4), ("HDS310S", 4),
                          ("HDS242S", 8), ("HDS242", 8), ("HDS272", 8), ("HDS307S", 8))}
     want |= {f"HDS272S-on-V8_build{n}_needs-OWON-HDS272_V8.hdspatch",
-             "HDS272S-on-V8_back-to-OWON-firmware_needs-OWON-HDS272_V8.hdspatch"}
+             "HDS272S-on-V8_back-to-OWON-firmware_needs-OWON-HDS272_V8.hdspatch",
+             f"HO52-on-V8_build{n}_needs-OWON-HDS242_V8.hdspatch",
+             "HO52-on-V8_back-to-OWON-firmware_needs-OWON-HDS242_V8.hdspatch"}
     with tempfile.TemporaryDirectory() as d:
         assert mr.main([BUILD, OWON, d]) == 0
         got = set(os.listdir(os.path.join(d, "patches")))
@@ -123,7 +149,7 @@ def t_file_names_say_the_model_and_owons_file():
         assert order == ["OpenHDS-Desktop-windows.zip", page, pzip], f"a release page would list {order}"
         table = open(os.path.join(d, "models.md"), encoding="utf-8").read()
         assert "| Patch file |" in table.splitlines()[0], table.splitlines()[0]
-        for f in want - {"HDS272S-on-V8_back-to-OWON-firmware_needs-OWON-HDS272_V8.hdspatch"}:
+        for f in (f for f in want if "back-to-OWON" not in f):
             assert f"`{f}`" in table, f"models.md does not name {f}"
     return f"{len(want)} patch files named by model and OWON's file, in patches/ and one zip; models.md names them"
 
@@ -239,8 +265,9 @@ def t_status_column_of_models_md():
     OWON file than the one tried is untried."""
     rows = models_table(FILES)
     status = dict(rows)
-    assert [m for m, _ in rows] == ["HDS2202S", "HDS242", "HDS242S", "HDS2102S", "HDS272", "HDS272S (V8 only)",
+    assert [m for m, _ in rows] == ["HDS2202S", "HDS242", "HDS242S", "HO52 (V8 only)", "HDS2102S", "HDS272", "HDS272S (V8 only)",
                                     "HDS307S", "HDS3202S"], rows
+    assert status["HO52 (V8 only)"].startswith("works: ") and "/discussions/18" in status["HO52 (V8 only)"], status["HO52 (V8 only)"]
     assert status["HDS2202S"] == mr.TESTED_TEXT and status["HDS242S"] == mr.REPORTED_TEXT.format(REPORT), rows
     assert status["HDS272S (V8 only)"] == (mr.SAME_FILE_TEXT.format("HDS272") +
                                            " (only for a scope that already shows V8.x)"), status["HDS272S (V8 only)"]
@@ -253,7 +280,8 @@ def t_status_column_of_models_md():
     assert "example.invalid" not in status["HDS272S (V8 only)"], status["HDS272S (V8 only)"]
     newer = [(m, "V8.9.0" if v.startswith("V8.") else "V2.5.2" if v == "V2.5.1" else v) for m, v in FILES]
     rows = models_table(newer)
-    assert all(s.startswith(mr.UNTRIED_TEXT) or s.startswith(mr.SAME_FILE_TEXT.format("HDS272")) for _, s in rows), rows
+    assert all(s.startswith(mr.UNTRIED_TEXT) or s.startswith(mr.SAME_FILE_TEXT.format("HDS272")) or
+               s.startswith(mr.SAME_FILE_TEXT.format("HDS242")) for _, s in rows), rows
     return "tested and works on top; HDS272S names the HDS272 and inherits nothing; newer versions are untried"
 
 
@@ -428,6 +456,7 @@ def t_page_names_the_models_as_sold():
                             ("HDS2202S", "HDS2202S_V2")):
             assert any(l.split()[0] == sold and f"OWON's file {entry} " in l for l in lines[1:]), f"{sold}:\n{body}"
         assert any(l.split()[0] == "HDS272," and "HDS272S" in l and "OWON's file HDS272_V8 " in l for l in lines[1:]), body
+        assert any(l.split()[:2] == ["HDS242,", "HO52"] and "OWON's file HDS242_V8 " in l for l in lines[1:]), body
         wrong = owon_file("HDS2102S_1", "V1.")
         if wrong:
             r = subprocess.run([NODE, os.path.join(TOOLS, "patcher_node.js"), page, wrong, "-", os.path.join(d, "x.upp")],

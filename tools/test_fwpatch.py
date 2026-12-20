@@ -447,7 +447,7 @@ def t_page_several_models():
             code, text = page_run(pg, put(model + "_stock.upp", stock), "-", o)
             assert code == 0 and open(o, "rb").read() == patched, f"{model}: exit {code}\n{text}"
         for what, f, says in (("an OWON file of another version", fake_upp(R.randbytes(6000), version="V2.0.4", model="HDS2102S_LS"),
-                               "OWON's file for HDS2102S_LS V2.0.4, but this page has no patch for it"),
+                               "This update file is for HDS2102S_LS V2.0.4, but this page has no patch for it"),
                               ("a patched file", patched_b, "already a patched one"),
                               ("not an update file", b"hello" * 100, "not an OWON update file")):
             o = os.path.join(d, "x.upp")
@@ -497,6 +497,96 @@ def t_page_choice():
         assert code == 0, f"a file with one patch needs no choice: exit {code}\n{text}"
         code, text = run_cli("page", put("1b.hdspatch", p1), put("1c.hdspatch", p1), os.path.join(d, "dup.html"))
         assert code == 1 and "same file from the same OWON file" in text, f"two patches that make the same file: exit {code}\n{text}"
+
+
+def under_name(upp_file, model):
+    """the update file under another model name: the name field and the checksum change, nothing else"""
+    plain = bytearray(fp.decode(upp_file))
+    plain[0xA0:0xC8] = model.encode().ljust(0x28, b"\0")
+    struct.pack_into("<I", plain, 0, zlib.crc32(bytes(plain[4:])))
+    return fp.encode(bytes(plain))
+
+
+def t_sister_file():
+    """OWON's file sold under another name (Discussions 12: a Victor 2202S is an HDS2202S by another name): when nothing
+    but the model name differs from the file a patch was made from, the patch is made, and the result keeps the name."""
+    stock, patched, moved, new = pair()
+    patch = fp.make(stock, patched, "sister build")
+    victor = under_name(stock, "VICTOR2202S")
+    out = fp.apply(victor, patch)
+    assert out == under_name(patched, "VICTOR2202S"), "the result is not the patched file under the other name"
+    assert fp.upp_names(fp.decode(out)) == ("VICTOR2202S", "V2.5.1"), fp.upp_names(fp.decode(out))
+    assert fp.sister(victor, fp.read_patch(patch)[0]["stock"]) == stock, "sister() does not give the file back that the patch was made from"
+    assert fp.sister(stock, fp.read_patch(patch)[0]["stock"]) is None, "sister() takes the very file for another one"
+    plain = bytearray(fp.decode(victor))                     # one byte of the program differs: another program
+    plain[3000] ^= 1
+    struct.pack_into("<I", plain, 0, zlib.crc32(bytes(plain[4:])))
+    raises("VICTOR2202S", fp.apply, fp.encode(bytes(plain)), patch)
+    plain = bytearray(fp.decode(victor))                     # ... or of the header: another version
+    plain[0x04:0x0A] = b"V2.5.2"
+    struct.pack_into("<I", plain, 0, zlib.crc32(bytes(plain[4:])))
+    raises("V2.5.2", fp.apply, fp.encode(bytes(plain)), patch)
+    bad = bytearray(victor)
+    bad[3000] ^= 1
+    raises("not an OWON update file", fp.apply, bytes(bad), patch)          # its own checksum is wrong
+    raises("not an OWON update file", fp.apply, b"hello", patch)
+    raises("already the patched one", fp.apply, under_name(patched, "VICTOR2202S"), patch)     # the patched file again
+    assert fp.upp_names(fp.decode(fp.forced(out, "V2.7.0"))) == ("VICTOR2202S", "V2.5.1zz"), "a forced file of it"
+    with tempfile.TemporaryDirectory() as d:
+        s, pf, o = (os.path.join(d, x) for x in ("Scope.upp", "x.hdspatch", "out.upp"))
+        open(s, "wb").write(victor)
+        open(pf, "wb").write(patch)
+        code, text = run_cli("apply", s, pf, o)
+        assert code == 0 and open(o, "rb").read() == out, f"apply: exit {code}\n{text}"
+        assert "under the name VICTOR2202S" in text, f"the output does not say whose file it is:\n{text}"
+
+
+def t_page_sister_file():
+    """The same in the page, with several patches inside. The models of a family share one program, and only the HDS2202S's
+    own package fills the whole slot; the others are cut to the length of OWON's program, the only one that their
+    bootloaders have been seen to take. So a file by another name gets the shorter package, whatever the order."""
+    if not NODE:
+        return "skipped: no Node on this computer to run the page's code"
+    body = R.randbytes(6000)
+    stock_s, stock_n = fake_upp(body), fake_upp(body, model="HDS2202_LS")
+    ours = body[:3000] + R.randbytes(200) + body[3200:]
+    long_s, cut_n = fake_upp(ours + b"\xde" * 500), fake_upp(ours, model="HDS2202_LS")
+    body_b = R.randbytes(6000)
+    stock_b = fake_upp(body_b, version="V8.8.2", model="HDS242S_1")
+    ours_b = fake_upp(body_b[:100] + R.randbytes(50) + body_b[150:], version="V8.8.2", model="HDS242S_1")
+    ps = fp.make(stock_s, long_s, "OpenHDS build 1 for the HDS2202S (HDS2202S_LS, OWON V2.5.1)")
+    pn = fp.make(stock_n, cut_n, "OpenHDS build 1 for the HDS2202 (HDS2202_LS, OWON V2.5.1)")
+    pb = fp.make(stock_b, ours_b, "OpenHDS build 1 for the HDS242S (HDS242S_1, OWON V8.8.2)")
+    victor = under_name(stock_s, "VICTOR2202S")
+    with tempfile.TemporaryDirectory() as d:
+        def put(name, data):
+            path = os.path.join(d, name)
+            open(path, "wb").write(data)
+            return path
+        s = put("Scope.upp", victor)
+        for order in ((ps, pn, pb), (pb, pn, ps)):
+            pg, o = os.path.join(d, "page.html"), os.path.join(d, "o.upp")
+            code, text = run_cli("page", *(put(f"{i}.hdspatch", p) for i, p in enumerate(order)), pg)
+            assert code == 0, text
+            code, text = page_run(pg, s, "-", o)
+            assert code == 0 and open(o, "rb").read() == under_name(cut_n, "VICTOR2202S"), f"exit {code}\n{text}"
+            assert "under the name VICTOR2202S" in text and "HDS2202_LS" in text, f"the page does not say whose file it is:\n{text}"
+            os.remove(o)
+            code, text = page_run(pg, put("again.upp", under_name(cut_n, "VICTOR2202S")), "-", o)
+            assert code == 1 and not os.path.exists(o) and "already a patched one" in text, f"the patched file again: exit {code}\n{text}"
+        code, text = page_run(pg, put("s2.upp", stock_s), "-", o)
+        assert code == 0 and open(o, "rb").read() == long_s and "under the name" not in text, f"OWON's own file: exit {code}\n{text}"
+        os.remove(o)
+        code, text = page_run(PAGE, s, put("one.hdspatch", pn), o)          # the plain page with one patch file
+        assert code == 0 and open(o, "rb").read() == under_name(cut_n, "VICTOR2202S"), f"one patch: exit {code}\n{text}"
+        os.remove(o)
+        code, text = page_run(PAGE, put("again.upp", under_name(cut_n, "VICTOR2202S")), put("one.hdspatch", pn), o)
+        assert code == 1 and "already the patched one" in text, f"one patch, the patched file again: exit {code}\n{text}"
+        other = under_name(fake_upp(body[:50] + b"VICTOR" + body[56:]), "VICTOR2202S")
+        code, text = page_run(pg, put("s3.upp", other), "-", o)
+        assert code == 1 and not os.path.exists(o), f"another program by another name: exit {code}\n{text}"
+        for want in ("VICTOR2202S V2.5.1", "no patch for it", "nor is it one of them under another name", f"{len(other):,} bytes", fp.sha(other)):
+            assert want in text, f"the refusal does not say {want!r}:\n{text}"
 
 
 def t_page_real_files():

@@ -22,6 +22,11 @@ need OWON's file to use it.
 patch file (its own SHA-256) and the result (SHA-256 again) and writes nothing unless all three are right.
 It never writes over the file it reads. Standard library only.
 
+A file sold under another name: OWON's files for the models of one family are the same file but for the model name in
+the header, and other companies sell the same scopes by names of their own. When nothing but the model name (and the
+checksum over it) differs from the file the patch was made from, the patch is made, checked as ever, and the result
+gets the name of the file it was given: a scope takes only a file with its own name.
+
 The patch file
     "HDSPATCH" 01 0A | u32 length, description (JSON) | steps | 00 | SHA-256 of everything before it
   steps, each making the next bytes of the result:
@@ -285,13 +290,38 @@ def make(stock_file, patched_file, name):
     return patch
 
 
+def _with_name(plain, field):
+    """the decoded update file with `field` (0x28 bytes) as its model name, the checksum set again"""
+    out = bytearray(plain)
+    out[0xA0:HEAD] = field
+    struct.pack_into("<I", out, 0, zlib.crc32(bytes(out[4:])))
+    return bytes(out)
+
+
+def sister(stock_file, want):
+    """The file a patch was made from (`want`: the "stock" of its description), if `stock_file` is that file under
+    another model name: the same size, and the same bytes but for the name and the checksum. Else None. (Or any other
+    file of which `want` has the model, the size and the sha256.)"""
+    if len(stock_file) != want["size"] or sha(stock_file) == want["sha256"]:
+        return None
+    plain = decode(stock_file)
+    name = want["model"].encode("ascii", "replace")
+    if upp_names(plain) is None or len(name) >= HEAD - 0xA0:
+        return None
+    file = encode(_with_name(plain, name.ljust(HEAD - 0xA0, b"\0")))
+    return file if sha(file) == want["sha256"] else None
+
+
 def apply(stock_file, patch):
     """The patched update file (bytes, as it goes on disk) from OWON's file and a patch file."""
     meta, ops = read_patch(patch)
     want = meta["stock"]
+    known = sister(stock_file, want)
+    if known is not None:
+        return encode(_with_name(decode(apply(known, patch)), decode(stock_file)[0xA0:HEAD]))
     need = f"{want['model']} {want['version']} ({want['size']:,} bytes, SHA-256 {want['sha256']})"
     if sha(stock_file) != want["sha256"] or len(stock_file) != want["size"]:
-        if sha(stock_file) == meta["result"]["sha256"]:
+        if sha(stock_file) == meta["result"]["sha256"] or sister(stock_file, dict(meta["result"], model=want["model"])) is not None:
             raise PatchError("This file is already the patched one. Give OWON's own update file: " + need + ".")
         names = upp_names(decode(stock_file))
         if names is None:
@@ -305,6 +335,11 @@ def apply(stock_file, patch):
     if sha(out) != meta["result"]["sha256"]:
         raise PatchError("The result is not the file the patch describes (its SHA-256 differs). Nothing was written.")
     return out
+
+
+def sister_note(want, name):
+    return (f"Your file is OWON's file for the {want['model']} {want['version']} under the name {name}: the same, byte for byte, but for "
+            "that name. The result has your file's name.")
 
 
 def describe(patch):
@@ -425,7 +460,8 @@ def main(argv=None):
             if os.path.abspath(out_path) in (os.path.abspath(a[1]), os.path.abspath(a[2])):
                 raise PatchError("The result would go over a file it is made from. Give another place for it.")
             patch = _read(a[2], "the patch file")
-            out = apply(_read(a[1], "OWON's update file"), patch)
+            stock_file = _read(a[1], "OWON's update file")
+            out = apply(stock_file, patch)
             if scope_version is not None:
                 out = forced(out, scope_version)
             os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -433,6 +469,9 @@ def main(argv=None):
                 f.write(out)
             print(describe(patch))
             print(f"wrote:    {out_path}  ({len(out):,} bytes, checked)")
+            want = read_patch(patch)[0]["stock"]
+            if sister(stock_file, want) is not None:
+                print(f"note:     {sister_note(want, upp_names(decode(stock_file))[0])}")
             if scope_version is not None:
                 print(f"forced:   the file's version is {upp_names(decode(out))[1]}: a scope of this model takes it whatever "
                       "version it runs.\n          Only for a scope that shows a newer version with the same first number.")

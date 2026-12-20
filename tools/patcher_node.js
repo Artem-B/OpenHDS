@@ -39,6 +39,7 @@ const EMBEDDED = new Function(part("embedded") + "\nreturn EMBEDDED;")();
     fs.writeFileSync(outPath, r.out);
     console.log(api.describePatch(r.meta, r.ops));
     console.log(`wrote:    ${outPath}  (${r.out.length.toLocaleString("en-US")} bytes, checked)`);
+    if (r.note) console.log(`note:     ${r.note}`);
     if (scopeVersion !== null) {
       console.log(`forced:   the file's version is ${api.uppNames(api.decode(r.out))[1]}: a scope of this model takes it whatever version it runs.`);
       console.log("          Only for a scope that shows a newer version with the same first number.");

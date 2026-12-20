@@ -3,8 +3,8 @@
 
     python tools/emu/tests/bode_screen_shots.py [--package fw/build/usb/Scope.upp] [--out analysis/bode_dev] [--strips]
 
-The screen is chosen as a user does: Hori, down to the "XY / FFT / Bode" row, right three times (Off, XY, FFT, Bode), Back. Then the
-plot's own soft keys: Run (a sweep of the made-up RC low-pass of bode_shots.py), Marker and the arrows, Settings,
+The screen is chosen as a user does: Hori twice (the arrows, then the list), down to the "XY / FFT / Bode" row, right three
+times (Off, XY, FFT, Bode), Back. Then the plot's own soft keys: Run (a sweep of the made-up RC low-pass of bode_shots.py), Marker and the arrows, Settings,
 Details, and Back to the scope screen. Writes plot_*.png and prints the colour runs of each frame (the display chip
 takes about 8192). Exit code 0 = the checks hold.
 """
@@ -53,8 +53,8 @@ def main():
         except Exception as e:                             # (the picture's layout is the emulator's own)
             print(f"  {name}: runs not counted ({e})")
 
-    for k in (7, 12, 12, 12, 12, 12):                      # Hori, down to row 6
-        m.key(k, settle_ms=200)
+    for k in (7, 7, 12, 12, 12):                           # Hori, its list, down to row 4
+        m.key(k, settle_ms=500)
     shot("0_row")
     m.key(14, settle_ms=300)                               # Off -> XY
     m.key(14, settle_ms=300)                               # XY -> FFT
@@ -76,6 +76,14 @@ def main():
         ok = False
         print("  the output is not on during the sweep")
     shot("3_sweeping")
+    bars = []                                              # the sweep's bar (step 71): row 203, x 30 .. 291, as long as the points taken
+
+    def bar():
+        m.wait_ms(700)
+        row = m.screenshot().indices[320 * 203:320 * 204]
+        return sum(v == 5 for v in row), sum(v == 10 for v in row)
+    for _ in range(4):
+        bars.append(bar())
     for _ in range(200):
         m.wait_ms(250)
         r = m.scpi(":DECode?").strip().split("\n")
@@ -86,6 +94,12 @@ def main():
         ok = False
         print("  MISSING: the sweep's end")
     shot("4_done")
+    after = bar()
+    print("  the sweep's bar:", bars, "after the end:", after)
+    run = [b for b in bars if sum(b)]
+    if not run or any(sum(b) != 262 for b in run) or [b[0] for b in run] != sorted(b[0] for b in run) or run[0][0] == run[-1][0] or sum(after):
+        ok = False
+        print("  the bar is NOT as expected")
     print("  output register 0x90 after the sweep:", m.fpga.w[0x90] & 1, " generator:", m.scpi(":FUNCtion?").strip(), m.scpi(":CHANnel?").strip())
     if m.fpga.w[0x90] & 1:
         ok = False

@@ -61,6 +61,7 @@ unsigned sm_style(void);
 /* A menu key that came over USB and stands for the key held down (`:DECode KEY 106` = CH, 107 = Hori, 117 = Trigger):
  * its next arrival at sm_menu_key opens its list. Elsewhere than in scope mode with the lists on it is a plain key. */
 void sm_hold_next(int key);
+extern uint8_t sm_cur;                            /* 0, or 1 + the cursor type that Back switched off and F1 brings back (keypad.c has the byte) */
 extern uint8_t sm_since;                          /* FW_MS / 32 when the menu key that is down was first seen (decode_ui.c has the byte) */
 /* menu_draw in the layout of the Menu style setting (for the Decode list) */
 void sm_draw_menu(const menu_state_t *st, const menu_def_t *def, uint8_t *fb);

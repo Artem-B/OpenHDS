@@ -197,7 +197,7 @@ The current build is in [release/](../release/). What it does is in the [README]
   the 512 KB boards. The packages for the other models are cut to the length of OWON's own program, the only length their
   bootloaders have been seen to take, and cannot be made when code lies behind it. The build stops rather than use that
   region (`EMPTY_TAIL` in `tools/build_patch.py`).
-- RAM: the state struct is full, and so is `RAM2` (3,008 of 3,016 bytes). New state needs room found first; the
+- RAM: the state struct is full, and so is `RAM2` (3,012 of 3,016 bytes). New state needs room found first; the
   area strips free is there only while strips draw.
 - Stack: the deepest chain uses 520 of the 520 bytes (the Bode fit under the hunt): anything added to that chain needs
   room made first. The peak in the emulator, stock routines included, is 876 of 1024 bytes.
@@ -231,6 +231,9 @@ entries from the HDS272 V8 file (`DERIVED`): OpenHDS under the name `HDS272S_1`,
 A scope takes only files of its own first version number (our bootloader: "upgrade error 4"; owners report the same
 on HDS272S scopes), so an HDS272S on V6 refuses both and stays as it is. A V6 HDS272S runs an older program and an
 older FPGA design: OpenHDS for it would be a port to that program, not a patch.
+The Hanmatek HO52 (`HDS252_1`) is the second entry of that kind, made from the HDS242 V8 file. Its owner did it by hand
+first and reported it ([discussion 18](https://github.com/FromAtotheZ/OpenHDS/discussions/18)). For a file that a seller
+renamed himself, the page and `fwpatch.py apply` need no entry: they see that only the name differs (`sister`).
 
 **What was checked:**
 - **The program side.** Our code reads the values the stock program chose per model (sample-rate index, depth,

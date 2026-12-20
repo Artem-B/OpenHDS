@@ -20,7 +20,8 @@ from tools.emu import Machine                    # noqa: E402
 MODELS = [("HDS2202S_LS", "HDS2202S"), ("HDS2202SE_LS", "HDS3202S"), ("HDS2202_LS", "HDS2202"),
           ("HDS2102S_LS", "HDS2102S"), ("HDS2102SE_LS", "HDS310S"), ("HDS2102_LS", "HDS2102"),
           ("HDS242S_1", "HDS242S"), ("HDS242_1", "HDS242"), ("HDS272S_1", "HDS272S"), ("HDS272_1", "HDS272"),
-          ("HDS272SE_1", "HDS307S")]
+          ("HDS272SE_1", "HDS307S"),
+          ("HDS252_1", "HO52")]                  # sold by Hanmatek (the public repository's discussion 18, 2026-12-20)
 TIMEBASES = tuple(f"{n}.0{u}" if n < 10 else f"{n}{u}"
                   for u in ("ns", "us", "ms", "s") for n in (1, 2, 5, 10, 20, 50, 100, 200, 500)) + ("1000s",)
 SECONDS = {tb: float(re.match(r"[\d.]+", tb).group()) * {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1.0}[re.search(r"[a-z]+", tb).group()]

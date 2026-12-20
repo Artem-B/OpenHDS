@@ -1292,12 +1292,11 @@ static char *line_put(char *p, const char *end, const char *s)   /* as much of s
 /* ---- F1..F4 with no list open (step 62; issues 8 and 9; the keys as the user chose them 2026-12-14) ----
  * The soft keys did nothing on the plain scope screen, and the way to the time base or a cursor was a menu key, a list
  * over the plot, and Back. Now:
- *   F1  Time: the arrows change the time base and the horizontal position (the stock focus byte FW_FOCUS = 3; the
- *       channels have the CH key for this, the trigger level the Trigger key).
- *   F2  the cursor type, as the Measure list's Cursor row steps it: off, CH1 voltage, CH2 voltage, time. With cursors
+ *   F1  the cursor type, as the Measure list's Cursor row steps it: off, CH1 voltage, CH2 voltage, time. With cursors
  *       on the arrows move them (FW_FOCUS = 2); switched off, the arrows go back to the time base.
- *   F3  which cursor the arrows move: A, B, A+B. The first press gives the arrows to the cursors and shows which one;
- *       pressed again while the names show, the next. Nothing while cursors are off.
+ *   F2  Time: the arrows change the time base and the horizontal position (the stock focus byte FW_FOCUS = 3; the
+ *       channels have the CH key for this, the trigger level the Trigger key).
+ *   F3  nothing.
  *   F4  the trigger sweep, stepped as the Trigger list's Sweep row steps it: Auto, Normal, Single, Auto (step 67, issue
  *       8: "the most common trigger types are Auto and Normal"; first it was Single and back to Auto). Single arms one
  *       capture; Run/Stop arms the next one, as always in that sweep. The name is the sweep as it is.
@@ -1311,8 +1310,12 @@ static char *line_put(char *p, const char *end, const char *s)   /* as much of s
  * it stays. The keys are then the bar's:
  *   F1  the cursor type, stepped (CH1, CH2, time, off). At off the four names above show for QUICK_MS, as before.
  *   F2 / F3 / F4  the arrows move cursor A / cursor B / both; the one they move is marked on the bar.
- * With cursors off the keys are step 62's, but for F3, which has nothing to choose and does nothing. A message on the
- * line (an arrow's value, a stock message) covers the bar while it lasts. */
+ * A message on the line (an arrow's value, a stock message) covers the bar while it lasts.
+ *
+ * Step 71 (issue 8, 2026-12-17): the cursor type is F1's with cursors off too. In steps 62 to 70 it was on F2 there and
+ * Time on F1, so that stepping from CH2 to CH1 was F1, F1, F2. And Back with cursors on and no list open (sm_menu_key)
+ * switches them off whatever their type; F1 then brings that type back (sm_cur; RAM2, so nothing is remembered over a
+ * restart). Switched off by F1 itself they start with CH1 again. */
 static int cbar_on(void)
 {
     return FW_MODE == 0 && !FW_XY && cur_kind() != 2;
@@ -1338,14 +1341,9 @@ static __attribute__((noinline)) void cbar_draw(uint8_t *fb, int y)
 
 static void quick_draw(uint8_t *fb, int y)
 {
-    static const char *const type[4] = {"Cur. CH1", "Cur. CH2", "Cur. time", "Cur. off"}, *const which[3] = {"A", "B", "A+B"},
-                      *const sweep[3] = {"Trg Auto", "Trg Normal", "Trg Single"};
-    unsigned f = FW_FOCUS, kind = cur_kind(), t = FW_CUR_TYPE, sel = FW_CUR_SEL, on = f == 3 ? 0u : f == 2 && kind != 2 ? 2u : 9u;
-    const char *name[4];
-    name[0] = "Time";
-    name[1] = type[kind == 2 || t > 3 ? 3u : t];
-    name[2] = kind == 2 ? "-" : which[sel < 3 ? sel : 0];
-    name[3] = sweep[FW_TRIG_SWEEP < 3 ? FW_TRIG_SWEEP : 0];
+    static const char *const sweep[3] = {"Trg Auto", "Trg Normal", "Trg Single"};
+    const char *name[4] = {"Cur. off", "Time", "-", sweep[FW_TRIG_SWEEP < 3 ? FW_TRIG_SWEEP : 0]};
+    unsigned on = FW_FOCUS == 3 ? 1u : 9u;        /* (with cursors on the line has their bar: these names are never up then) */
     menu_fill(fb, 4, y - 1, 312, 14, 2);
     for (unsigned k = 0; k < 4; k++) {
         if (k == on)
@@ -1354,10 +1352,18 @@ static void quick_draw(uint8_t *fb, int y)
     }
 }
 
-static void quick_key(int key)
+static void quick_key(int key)                    /* F1..F4; KEY_BACK only with cursors on */
 {
     int cursors = cbar_on();                      /* the bar is up: the keys are its four parts */
-    if (key == (cursors ? 1 : 2)) {               /* the cursor type (meas_change gives the arrows to the cursors when it switches them on) */
+    if (key == 1 || key == KEY_BACK) {            /* the cursor type (meas_change gives the arrows to the cursors when it switches them on) */
+        unsigned was = sm_cur;
+        sm_cur = 0;
+        if (key != 1) {
+            sm_cur = (uint8_t)(FW_CUR_TYPE + 1u);
+            FW_CUR_TYPE = 2;                      /* (time: the step from there is off) */
+        } else if (!cursors && was) {
+            FW_CUR_TYPE = (uint8_t)((was - 2u) & 3u);   /* (the type before it: the step from there is the one that was on, or the next if its channel is off now) */
+        }
         meas_change(M_CTYPE, 1);
         if (cur_kind() == 2)
             FW_FOCUS = 3;
@@ -1369,7 +1375,7 @@ static void quick_key(int key)
         FW_CUR_SEL = (uint8_t)(key - 2);
         cursor_key0();
         FW_FOCUS = 2;
-    } else if (key == 1) {
+    } else if (key == 2) {
         FW_FOCUS = 3;
     } else if (key == 4) {
         trig_change(T_SWEEP, 1);
@@ -2081,6 +2087,10 @@ int sm_menu_key(menu_state_t *st, int key)
         }
         if (id && key != KEY_RUN)
             sm_close(st);
+        if (key == KEY_BACK && sm_on() && cbar_on() && !FW_MENU_VISIBLE && !(FW_CONFIRM & 1)) {
+            quick_key(key);                       /* Back with nothing to close: the cursors off (step 71) */
+            return 1;
+        }
         /* An arrow or a chord with no list of ours on screen adjusts the trace, as ever; the stock
          * handler raises the value popup of the step. The caller looks (sm_tick) as soon as the
          * handler is back, so that the popup is on the bottom line in the frame of this very pass. */

@@ -38,7 +38,8 @@ The Horizontal list's row **XY / FFT / Bode** (it was "XY mode") switches the wh
 screen, XY is OWON's XY mode, and FFT and Bode are plot screens of OpenHDS with their own soft keys
 ([DECODING.md](DECODING.md#the-plot-screens-fft-and-bode)). Back leaves a plot screen.
 
-- **Up / down** move through the rows. Held down, they keep going. With Screen memory = Strips the screen takes
+- **Up / down** move through the rows. Pressed on the last row, down goes on to the first one, and up on the first
+  row to the last (from build 30469525 on). Held down, they keep going and stop at the end. With Screen memory = Strips the screen takes
   about 0.3 s per picture, so a held arrow moves one row per picture (none goes by unseen), and it starts
   repeating 0.6 s after its first step is on the screen.
 - **Left / right** change the row's value. A row that ends in `>` opens a second list with **right**.
@@ -60,13 +61,14 @@ What they do depends on whether cursors are on.
 
 | Key | What it does |
 |---|---|
-| F1 Time | The arrows change the time base (up / down) and the horizontal position (left / right) |
-| F2 Cursor | Switches the cursors on (CH1 voltage). The cursor bar appears, and the keys become the ones below |
+| F1 Cursor | Switches the cursors on: CH1 voltage, or the type that Back switched off. The cursor bar appears, and the keys become the ones below |
+| F2 Time | The arrows change the time base (up / down) and the horizontal position (left / right), as a tap of Hori does |
 | F3 | Nothing |
 | F4 Sweep | Steps the trigger sweep: Auto, Normal, Single, then Auto again. At Single the scope waits for one capture, and Run/Stop arms the next one. (Build 30153717 and older: only Single and back to Auto) |
 
 The four names show on the bottom edge of the plot for three seconds, with the one the arrows act on marked. An
-arrow press then shows the new value on the same line.
+arrow press then shows the new value on the same line. (Up to build 30214084 F1 was Time and F2 Cursor. F1 is the
+cursor key all the time now, so you press it until you have the cursors you want.)
 
 ![F1 to F4 on the scope screen with cursors off](img/scope_quick_keys.png)
 
@@ -80,6 +82,7 @@ the key that belongs to it, and the bar stays as long as the cursors are on:
 | F2 | `A:` and its reading | The arrows move cursor A |
 | F3 | `B:` and its reading | The arrows move cursor B |
 | F4 | `d:` and the difference | The arrows move both cursors together |
+| Back | | Switches the cursors off. F1 then brings them back with the same type |
 
 The part the arrows act on is marked. Up / down move a voltage cursor, left / right a time cursor.
 
@@ -87,9 +90,13 @@ The part the arrows act on is marked. Up / down move a voltage cursor, left / ri
 
 - A message on the same line (a new value after an arrow press in another setting, "Image saved") covers the bar
   while it shows.
-- With cursors on, F1 and F4 are no longer Time and Sweep. Tap **Hori** for the time base; the sweep is the first row
+- With cursors on, F2 and F4 are no longer Time and Sweep. Tap **Hori** for the time base; the sweep is the first row
   of the Trigger list.
-- Stepping the type to off with F1 takes the bar away and shows the four names of "cursors off" for three seconds.
+- Back (from build 30469525 on) switches them off at once, whatever their type. The scope remembers that type until it is
+  switched off, and F1 starts with it. With a list open Back closes the list, and with a decoded result on the screen
+  it takes that away first; the next Back is for the cursors.
+- Stepping the type to off with F1 works as before; F1 then starts with CH1 again. Either way the four names of
+  "cursors off" show for three seconds.
 
 The quick keys do nothing in XY mode. With Menu keys = List first, press **CH**, **Hori** or **Trigger** and close the
 list with **Back**: the arrows then act on that channel, the time base or the trigger level.

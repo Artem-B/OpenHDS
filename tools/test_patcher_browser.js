@@ -177,7 +177,7 @@ async function run(name, start, exe) {
     let p = await b.open(url);
     if (patchPath === "-") check(await p.js("document.getElementById('patch-pick').hidden"), "the page with patches inside does not ask for a patch file");
     else await p.pick("#patch-file", patchPath);
-    for (let i = 0; i < 50 && (await p.js("document.getElementById('patch-info').hidden")); i++) await sleep(100);
+    for (let i = 0; i < 50 && (await p.js("!document.getElementById('patch-info') || document.getElementById('patch-info').hidden")); i++) await sleep(100);
     const info = await p.js("document.getElementById('patch-info').hidden ? '' : document.getElementById('patch-info').textContent");
     // (a page can also hold patches for stock packages made from a backup: "... OWON files and 1 stock package ...")
     const several = /^This page holds patches for (\d+) OWON files(?: and (\d+) stock package)?/.exec(info);
@@ -238,7 +238,7 @@ async function run(name, start, exe) {
     // 2. a wrong file: the patched file given as OWON's
     p = await b.open(url);
     if (patchPath !== "-") await p.pick("#patch-file", patchPath);
-    for (let i = 0; i < 50 && (await p.js("document.getElementById('patch-info').hidden")); i++) await sleep(100);   // the patches are read
+    for (let i = 0; i < 50 && (await p.js("!document.getElementById('patch-info') || document.getElementById('patch-info').hidden")); i++) await sleep(100);   // the patches are read
     await p.pick("#stock-file", expectedPath);
     const refused = await result(p);
     check(refused.startsWith("Not done.") && /already/.test(refused), "a wrong file is refused in words: " + refused.slice(0, 60) + "...");

@@ -2431,6 +2431,11 @@ void ana_plot_bode(uint8_t *fb, const void *st, unsigned f0, unsigned f1)
         pl_curve(fb, b, 0, top);
     }
     pl_bode_text(fb, b);
+    if (b->on && b->n) {                                         /* a sweep runs: how far it is, as a bar over the soft keys (step 71) */
+        int done = PW * (int)bode_cur(b) / b->n;
+        menu_fill(fb, PX0, PY0 + PH + 33, PW, 4, 10);
+        menu_fill(fb, PX0, PY0 + PH + 33, done, 4, PC_GAIN);
+    }
 }
 
 void ana_reset(void *st)                          /* a new run or mode; the limits of Pulse stay if they are whole */

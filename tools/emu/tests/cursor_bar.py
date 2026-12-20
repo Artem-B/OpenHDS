@@ -3,8 +3,9 @@
     python tools/emu/tests/cursor_bar.py [PACKAGE]        (default fw/build/usb/Scope.upp)
 
 With no list open and cursors on, the bottom edge of the plot holds the bar: the type and the readings A, B and
-their difference; F1 steps the type, F2 / F3 / F4 give the arrows to cursor A / B / both. With cursors off F4 steps the
-trigger sweep (step 67). Checked here on the real program: the stock cursor state after each key, that an arrow moves only the chosen cursor, that the bar's pixels
+their difference; F1 steps the type, F2 / F3 / F4 give the arrows to cursor A / B / both. With cursors off F1 switches them
+on and F2 gives the arrows to the time base (step 71; before, the two were the other way round), and F4 steps the
+trigger sweep (step 67). Back switches the cursors off, and F1 then brings their type back (step 71). Checked here on the real program: the stock cursor state after each key, that an arrow moves only the chosen cursor, that the bar's pixels
 change with it, that the bar is the same with Screen memory = Strips and Full, that it is gone with cursors off, and
 how deep the stack goes. Pictures: analysis/quick_keys/emu_bar/."""
 import os
@@ -56,10 +57,10 @@ def run(strips):
     check(start == 0 and steps == [1, 2, 0] and len(set(lines)) == 3, f"{tag}: F4 steps the sweep from {start}: {steps}, and the name on the line each time")
     m.wait_ms(3600)
     check(bar(m.screenshot()) == bar(off), f"{tag}: 3.6 s later the line is empty again")
-    m.key(2, settle_ms=700)                      # F2: cursors on, CH1 voltage
+    m.key(1, settle_ms=700)                      # F1: cursors on, CH1 voltage
     on = m.screenshot()
     on.save(f"{OUT}/{tag}_1_ch1.png")
-    check(m.rd8(TYPE) == 0 and m.rd8(MODE) == 0 and bar(on) != bar(off), f"{tag}: F2 switches the cursors on (type {m.rd8(TYPE)}) and the bar is drawn")
+    check(m.rd8(TYPE) == 0 and m.rd8(MODE) == 0 and bar(on) != bar(off), f"{tag}: F1 switches the cursors on (type {m.rd8(TYPE)}) and the bar is drawn")
     m.wait_ms(4000)
     check(bar(m.screenshot()) == bar(on), f"{tag}: 4 s later the bar is still there, unchanged")
     m.key(1, settle_ms=500)                      # F1: the type, CH2 then time
@@ -86,6 +87,36 @@ def run(strips):
     check(m.rd8(TYPE) == 3 and bar(names) != bar(off), f"{tag}: F1 at time switches the cursors off (type {m.rd8(TYPE)}); the four key names show")
     m.wait_ms(3600)
     check(bar(m.screenshot()) == bar(off), f"{tag}: 3.6 s later the line is as before the cursors")
+    tb = m.scpi(":HORizontal:SCALe?").strip()
+    m.key(2, settle_ms=700)                      # F2 with cursors off: the arrows are the time base's
+    m.key(11, settle_ms=700)
+    now = m.scpi(":HORizontal:SCALe?").strip()
+    m.key(12, settle_ms=700)
+    check(m.rd8(TYPE) == 3 and now != tb and m.scpi(":HORizontal:SCALe?").strip() == tb, f"{tag}: F2 with cursors off: up and down step the time base: {tb}, {now}, back")
+    for t, name in enumerate(("CH1", "CH2", "time")):
+        for _ in range(4):                       # F1 until that type is on
+            if m.rd8(TYPE) == t:
+                break
+            m.key(1, settle_ms=500)
+        m.wait_ms(400)
+        was = m.screenshot()
+        had = m.rd8(TYPE)
+        m.key(8, settle_ms=700)                  # Back: off, whatever the type
+        names = m.screenshot()
+        names.save(f"{OUT}/{tag}_4_back_{t}.png")
+        away = m.rd8(TYPE), m.rd8(MODE)
+        m.wait_ms(3600)
+        empty = bar(m.screenshot()) == bar(off)
+        m.key(1, settle_ms=900)                  # F1: that type again, and the bar as it was
+        check(had == t and away == (3, 2) and empty and m.rd8(TYPE) == t and bar(m.screenshot()) == bar(was),
+              f"{tag}: Back with the {name} cursors: type {had} -> {away[0]}, the line empty {empty}, F1 -> type {m.rd8(TYPE)}")
+    m.key(1, settle_ms=500)                      # from time to off by F1 itself: nothing is remembered
+    m.key(1, settle_ms=500)
+    check(m.rd8(TYPE) == 0, f"{tag}: F1 at time, F1 again: CH1 ({m.rd8(TYPE)})")
+    m.key(17, settle_ms=800)                     # Back with a list open closes the list only
+    m.key(17, settle_ms=800)
+    m.key(8, settle_ms=800)
+    check(m.rd8(TYPE) == 0, f"{tag}: Back with a list open: the cursors stay (type {m.rd8(TYPE)})")
     used = m.stack_used()
     check(used <= 900, f"{tag}: stack used {used} of 1024")
     return bar(on)

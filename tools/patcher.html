@@ -217,14 +217,55 @@ function runOps(src, ops, size) {
   return out;
 }
 
-// {out, meta, ops}: the patched update file (as it goes on disk) from OWON's file and a patch file
+// the decoded update file with `field` (0x28 bytes) as its model name, the checksum set again
+function withName(plain, field) {
+  const out = plain.slice();
+  out.set(field, 0xA0);
+  const crc = crc32(out, 4);
+  for (let i = 0; i < 4; i++) out[i] = (crc >>> (8 * i)) & 0xFF;
+  return out;
+}
+
+// The file a patch was made from (`want`: the "stock" of its description), if `stockFile` is that file under another
+// model name: the same size, and the same bytes but for the name and the checksum. Else null. OWON's files for the
+// models of one family differ in nothing else, and other companies sell the same scopes by names of their own.
+// (Or any other file of which `want` has the model, the size and the sha256: patchedUnder.)
+async function sisterFile(stockFile, want) {
+  const room = HEAD - 0xA0;
+  if (stockFile.length !== want.size || want.model.length >= room || await sha(stockFile) === want.sha256) return null;
+  const plain = decode(stockFile);
+  if (uppNames(plain) === null) return null;
+  const field = new Uint8Array(room);
+  for (let i = 0; i < want.model.length; i++) field[i] = want.model.charCodeAt(i);
+  const file = encode(withName(plain, field));
+  return await sha(file) === want.sha256 ? file : null;
+}
+
+// is `file` what this patch makes, under that or another name?
+const patchedUnder = async (file, got, meta) =>
+  got === meta.result.sha256 || await sisterFile(file, { ...meta.result, model: meta.stock.model }) !== null;
+
+const sisterNote = (want, name) =>
+  `Your file is OWON's file for the ${want.model} ${want.version} under the name ${name}: the same, byte for byte, but for ` +
+  "that name. The result has your file's name.";
+
+// {out, meta, ops, note}: the patched update file (as it goes on disk) from OWON's file and a patch file; note: what to
+// say about the file, or "". A file sold under another name is patched as the file it is and gets its name back: a
+// scope takes only a file with its own name.
 async function applyPatch(stockFile, patch) {
   const { meta, ops } = await readPatch(patch);
   const want = meta.stock;
+  const known = await sisterFile(stockFile, want);
+  if (known) {
+    const made = await applyPatch(known, patch), plain = decode(stockFile);
+    made.out = encode(withName(decode(made.out), plain.subarray(0xA0, HEAD)));
+    made.note = sisterNote(want, uppNames(plain)[0]);
+    return made;
+  }
   const need = `${want.model} ${want.version} (${num(want.size)} bytes, SHA-256 ${want.sha256})`;
   const got = await sha(stockFile);
   if (got !== want.sha256 || stockFile.length !== want.size) {
-    if (got === meta.result.sha256)
+    if (await patchedUnder(stockFile, got, meta))
       throw new PatchError(`This file is already the patched one. Give OWON's own update file: ${need}.`);
     const names = uppNames(decode(stockFile));
     if (names === null)
@@ -237,7 +278,7 @@ async function applyPatch(stockFile, patch) {
   const out = encode(runOps(decode(stockFile), ops, meta.result.size));
   if (await sha(out) !== meta.result.sha256)
     throw new PatchError("The result is not the file the patch describes (its SHA-256 differs). Nothing was written.");
-  return { out, meta, ops };
+  return { out, meta, ops, note: "" };
 }
 
 // [a, b, c] of "V4.10.0" (the V and the third number may be missing), or null
@@ -291,14 +332,24 @@ async function matchPatches(stockFile, patches) {
     metas.push(meta);
   }
   if (found.length) return found;
+  // The file under another name: every model of its family fits then, and their packages differ only in the name and in
+  // the length. The HDS2202S's fills the whole slot; the others are as long as OWON's own program, the only length that
+  // other bootloaders have been seen to take: the shortest is the one.
+  let best = null;
+  for (let i = 0; i < patches.length; i++)
+    if ((!best || metas[i].result.size < best.meta.result.size) && await sisterFile(stockFile, metas[i].stock))
+      best = { patch: patches[i], meta: metas[i] };
+  if (best) return [best];
   const list = owonFiles(metas).map((f) => f.entry).join(", ");
-  if (metas.some((m) => m.result.sha256 === got))
+  let again = false;
+  for (const m of metas) again = again || await patchedUnder(stockFile, got, m);
+  if (again)
     throw new PatchError(`This file is already a patched one. Give OWON's own update file. This page patches OWON's files for: ${list}.`);
   const names = uppNames(decode(stockFile));
   if (names === null)
     throw new PatchError(`This is not an OWON update file (or it is damaged). This page patches OWON's files for: ${list}.`);
-  throw new PatchError(`This is OWON's file for ${names[0]} ${names[1]}, but this page has no patch for it. ` +
-                       `It patches OWON's files for: ${list}.`);
+  throw new PatchError(`This update file is for ${names[0]} ${names[1]}, but this page has no patch for it, nor is it one ` +
+                       `of them under another name (${num(stockFile.length)} bytes, SHA-256 ${got}). It patches OWON's files for: ${list}.`);
 }
 
 const patchName = (meta) => (typeof meta.name === "string" ? meta.name : "");
@@ -468,7 +519,8 @@ const EMBEDDED = /*PATCH*/null;
       if (link) URL.revokeObjectURL(link);
       link = URL.createObjectURL(new Blob([out], { type: "application/octet-stream" }));
       $("save").href = link;
-      show("ok", `Done: ${isForced ? "forced " : ""}Scope.upp for the ${names[0]} (${names[1]}), ${num(out.length)} bytes. ${patchName(meta)}`.trim());
+      show("ok", `Done: ${isForced ? "forced " : ""}Scope.upp for the ${names[0]} (${names[1]}), ${num(out.length)} bytes. ${patchName(meta)}`.trim() +
+                 (made.note ? `. ${made.note}` : ""));
     } catch (e) {
       if (mine !== turn) return;
       $("choice").hidden = true;

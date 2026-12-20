@@ -16,7 +16,7 @@ known. Board lines and the major version of the stock firmware each one runs:
     200 MHz `_LS` boards   HDS2202S, HDS3202S, HDS2202    37 timebases, 1 ns .. 1000 s    V2.x
     100 MHz `_LS` boards   HDS2102S, HDS310S, HDS2102     36 timebases, 2 ns .. 1000 s    V4.x
     the older `_1` boards  HDS242S, HDS242, HDS272S,      35 timebases, 5 ns .. 1000 s    V8.x
-                           HDS272, HDS307S
+                           HDS272, HDS307S, HO52 (sold by Hanmatek)
 
 The scope's bootloader takes an update package only when its model name equals the scope's
 internal name and its major version equals the installed one (scopeapp.package checks both first).
@@ -72,6 +72,8 @@ _ALL = (
     Model("HDS272S_1", "HDS272S", "V8.8.2", TIMEBASES_5NS, True),
     Model("HDS272_1", "HDS272", "V8.8.2", TIMEBASES_5NS, False),
     Model("HDS272SE_1", "HDS307S", "V8.8.2", TIMEBASES_5NS, True),
+    # ... and one that Hanmatek sells under its own name (the public repository's discussion 18: its owner's report)
+    Model("HDS252_1", "HO52", "V8.8.2", TIMEBASES_5NS, False),
 )
 MODELS = MappingProxyType({m.name: m for m in _ALL})          # by internal name
 BY_DISPLAY = MappingProxyType({m.display: m for m in _ALL})   # by the name on the case

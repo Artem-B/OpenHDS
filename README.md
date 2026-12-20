@@ -71,7 +71,7 @@ More in the short [disclaimer](#disclaimer).
   the plot in full view and the values on the bottom edge. Tapped again, or held, they open their list (a setting
   brings the list back to the first press).
 - **List menus** in place of the bar along the bottom, for the trigger, channel, time base and system menus. With no
-  list open, F1 to F4 are quick keys: the time base on the arrows, cursors on, the trigger sweep. While cursors
+  list open, F1 to F4 are quick keys: cursors on, the time base on the arrows, the trigger sweep. While cursors
   are on, a bar on the bottom edge of the plot shows their readings and the difference, and F1 to F4 choose the
   type and the cursor.
   In multimeter mode the System key opens the system list over the new meter screen. A list's keys go to it
@@ -224,6 +224,7 @@ OWON's own file for that model, and it should work on all of them.
 | HDS242 | V8.8.2 | **works**: installed by a user, who reported back ([report](https://github.com/FromAtotheZ/OpenHDS/issues/13)) |
 | HDS272, HDS307S | V8.8.2 | should work: the same file as the HDS242S's but for the name |
 | HDS272S, only one that already runs V8.x | V8.8.2 (made from the HDS272's file) | should work: the same file as the HDS272's but for the name |
+| Hanmatek HO52, only one that already runs V8.x | V8.8.2 (made from the HDS242's file) | **works**: installed by its owner, who reported back ([report](https://github.com/FromAtotheZ/OpenHDS/discussions/18)) |
 
 - **Developed and tested on the HDS2202S, and working on an HDS242S:** a user installed it and reported the menus,
   the multimeter (with a current clamp), the scope and the PC app working ([report](https://github.com/FromAtotheZ/OpenHDS/issues/2)).
@@ -232,6 +233,9 @@ OWON's own file for that model, and it should work on all of them.
   If you try it on yours, a short
   [report](https://github.com/FromAtotheZ/OpenHDS/issues/new/choose), good or bad, helps everyone with that model
   ([docs/CONTINUING.md](docs/CONTINUING.md) says what was checked and what was not).
+- **The same scope under another brand's name:** from build 30469525 on the patcher page also takes an update file that is
+  one of OWON's under another model name, if nothing else in it differs
+  ([INSTALL.md](release/INSTALL.md#which-scopes)). The Hanmatek HO52 in the table is such a scope.
 - **A scope that shows a newer version of its line** (V4.10.0 on an HDS2102S, for one) refuses the normal file. The
   patcher page can make a forced file for it, but read the warning first (the screen may stay dark; have the
   file of your own version ready): [INSTALL.md](release/INSTALL.md#if-your-scope-shows-a-newer-version-the-forced-file).

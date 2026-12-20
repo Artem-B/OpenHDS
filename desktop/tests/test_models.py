@@ -22,6 +22,7 @@ MEASURED = {
     "HDS272S_1": ("HDS272S", "5.0ns", 35, True),
     "HDS272_1": ("HDS272", "5.0ns", 35, False),
     "HDS272SE_1": ("HDS307S", "5.0ns", 35, True),
+    "HDS252_1": ("HO52", "5.0ns", 35, False),           # sold by Hanmatek
 }
 # the major version of the stock firmware each board line runs
 MAJOR = {"1.0ns": 2, "2.0ns": 4, "5.0ns": 8}

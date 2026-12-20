@@ -294,9 +294,12 @@ both channels. At the end the time base, both V/div and the sweep mode are as th
 - Gain in CH1's colour against the dB scale at the left, 10 dB a division. The scale moves up when the gain is over
   its top. Phase in CH2's colour against the degree scale at the right, 45 degrees a division.
 - Along the bottom: the sweep's frequencies on a log scale.
-- Under the plot while it sweeps: the point just taken (`Bode 18/41 5.012kHz -10.4dB -72.3deg`). At the end: the
+- Under the plot while it sweeps: the point just taken (`Bode 18/41 5.012kHz -10.4dB -72.3deg`), and from build
+  30469525 on a bar that fills up as the points are taken. At the end: the
   corner (`Bode 41/41  -3dB 1.585kHz -44.9deg`: where the gain is 3 dB under its highest point), or the gain's range
   when there is no corner (`Bode 41/41  20.0..20.2dB`).
+
+![A sweep that runs: the point just taken, and the bar under it](img/plot_bode_sweep.png)
 
 **Settings:**
 

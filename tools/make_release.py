@@ -50,18 +50,25 @@ import model_package  # noqa: E402
 TESTED = {"HDS2202S_LS": "V2.5.1"}                               # installed and used here: model -> OWON's version
 # models a user installed OpenHDS on and reported working: model -> (OWON's version, the report)
 REPORTED = {"HDS242S_1": ("V8.8.2", "https://github.com/FromAtotheZ/OpenHDS/issues/2"),
-            "HDS242_1": ("V8.8.2", "https://github.com/FromAtotheZ/OpenHDS/issues/13")}
+            "HDS242_1": ("V8.8.2", "https://github.com/FromAtotheZ/OpenHDS/issues/13"),
+            "HDS252_1": ("V8.8.2", "https://github.com/FromAtotheZ/OpenHDS/discussions/18")}
 # what OWON's download page calls each model's current file (en.owon.com.cn/download.html, Exact Search: category,
 # series, model; the version box holds "V" and the wanted major version, e.g. V8; tab "Latest Firmware")
 DISPLAY = {"HDS2202S_LS": "HDS2202S", "HDS2202SE_LS": "HDS3202S", "HDS2202_LS": "HDS2202", "HDS2102S_LS": "HDS2102S",
            "HDS2102SE_LS": "HDS310S", "HDS2102_LS": "HDS2102", "HDS242S_1": "HDS242S", "HDS242_1": "HDS242",
            "HDS272S_1": "HDS272S", "HDS272_1": "HDS272", "HDS272SE_1": "HDS307S",
-           "HDS2202SE_LSc": "HDS320S"}
+           "HDS2202SE_LSc": "HDS320S", "HDS252_1": "HO52"}
 # models OWON offers no current file of their own for: name -> (the model whose file it is made from, its version start,
-# the condition shown with it). OWON's files of one version differ only in the model name (S or not, 42 or 72: same
+# the condition shown with it, why that file is its own). OWON's files of one version differ only in the model name (S or not, 42 or 72: same
 # program, same FPGA bitstream; analysis in analysis/firmware_compare), and there is no HDS272S V8 file. A scope on
 # another major version refuses the file ("upgrade error 4"), so on an HDS272S that runs V6 nothing happens.
-DERIVED = {"HDS272S_1": ("HDS272_1", "V8.", "only for a scope that already shows V8.x")}
+# The HDS252_1 is sold by Hanmatek as the HO52, without any update file. Its owner installed the HDS242's V8.8.2 under its
+# name, then our package made the same way, and reported both (Discussions 18, 2026-12-20); OWON's program knows the name
+# (FUN_08016D44: a '5' at its fifth character).
+DERIVED = {"HDS272S_1": ("HDS272_1", "V8.", "only for a scope that already shows V8.x",
+                         "OWON offers no HDS272S V8 file, and its files of every other version are the HDS272's with another name"),
+           "HDS252_1": ("HDS242_1", "V8.", "only for a scope that already shows V8.x",
+                        "Hanmatek, who sells it, offers no update file, and an owner has installed the HDS242's under its name")}
 
 
 def entry(model, version):
@@ -211,7 +218,7 @@ def main(argv):
         rows.append((DISPLAY.get(model, model), model, f"{entry(model, version)} ({version})", len(stock),
                      hashlib.sha256(stock).hexdigest(), tier(model, version), name))
         print(f"  {name}.hdspatch  {len(patch):,} bytes  ({tier(model, version)})")
-        for derived, (source, start, when) in sorted(DERIVED.items()):
+        for derived, (source, start, when, _) in sorted(DERIVED.items()):
             if model != source or not version.startswith(start):
                 continue
             disp = DISPLAY.get(derived, derived)
@@ -220,7 +227,8 @@ def main(argv):
                     (f"{head}_build{n}{tail}", model_package.make(build, stock, model_name=derived),
                      f"OpenHDS build {n} for the {disp} ({derived}, OWON {version}): {when}"),
                     (f"{head}_back-to-OWON-firmware{tail}", model_package.rename(stock, derived),
-                     f"OWON's own firmware {version} for the {disp} ({derived}), no OpenHDS: the way back, {when}")):
+                     f"OWON's own firmware {version} for the {disp} ({derived}), no OpenHDS: the first step if the "
+                     f"scope shows an older {start}x, and the way back ({when})")):
                 p2 = fwpatch.make(stock, made, patch_name)
                 open(os.path.join(out, "patches", file_name + ".hdspatch"), "wb").write(p2)
                 patches.append(p2)
@@ -258,12 +266,12 @@ def main(argv):
                 "|---|---|---|---|---|---|---|\n")
         for disp, model, version, size, sha, t, name in sorted(rows, key=lambda r: (rank(r[5]), r[0])):
             f.write(f"| {disp} | {version} | `{name}.hdspatch` | `{model}` | {size:,} | `{sha}` | {t} |\n")
-        for derived, (source, start, when) in sorted(DERIVED.items()):
+        for derived, (source, start, when, why) in sorted(DERIVED.items()):
             if any(r[1] == derived for r in rows):
                 d, s = DISPLAY.get(derived, derived), DISPLAY.get(source, source)
-                f.write(f"\nThe {d} ({start[:-1]} only) is made from OWON's {s} file: OWON offers no {d} {start[:-1]} file, and "
-                        f"its files of every other version are the {s}'s with another name. Its page entry and patch files "
-                        f"come in two: OpenHDS, and OWON's own firmware under the {d} name (no OpenHDS: the way back, "
+                f.write(f"\nThe {d} ({start[:-1]} only) is made from OWON's {s} file: {why}. Its page entry and patch files "
+                        f"come in two: OpenHDS, and OWON's own firmware under the {d} name (no OpenHDS: the first step if the scope "
+                        f"shows an older {start}x, and the way back, "
                         f"`{d}-on-{start[:-1]}_back-to-OWON-firmware_needs-OWON-{s}_{start[:-1]}.hdspatch`). "
                         f"{when[0].upper() + when[1:]}: a scope on another version refuses both (\"upgrade error 4\") and "
                         "stays as it is.\n")
